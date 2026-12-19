@@ -1,16 +1,27 @@
 # Phase 26 — Apple Silicon substrate
 
 **Status**: Active
-**Depends on**: Phase 24 (the worked demo)
+**Depends on**: Phase 23 (base image and warm store), Phase 24 (the worked demo)
 **Substrates**: apple-silicon
 **Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate apple-silicon all`
 reporting every required case passed on an Apple Silicon host, plus a focused live exact-plan direct-Colima adapter lane
 Require the independently observed Apple browser/variant/backend roster and final cleanup.
+Also run `cd core && cabal build all` and all four commands of the
+[host static gate (§ JJ)](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) natively on the macOS
+gate host (the Mac itself, on arm64) and again on the arm64 Linux gate host (an aarch64 Ubuntu container or VM that the same
+Mac carries through Colima or Lima), each recorded with its own dated evidence.
+Also run the standalone documentation and structural quality tools natively on both gate hosts against the final source and
+policy identity.
+Also qualify the native arm64 rolling base tags with `poetry run hostbootstrap base build-and-push --flavor <flavor> --arch arm64`
+(Sprint 26.11) on this machine's arm64 Docker engine.
+This is one composite gate and every part of it runs on the one Apple Silicon Mac (`macos/arm`); nothing in it needs a second
+machine.
 **Gate kind**: deferred
-**Evidence covers**: `quality/scopes/26.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/26.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml` `core/hostbootstrap-core/dhall` `tests` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/README.md` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/documents` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile` `core/warm-deps`
 
 > **Purpose**: Add the Apple-only Metal accelerator realization, exercise Lima/Colima as the Apple-host
-> realization of universal `linux-cpu`, and confirm the additional Apple behavior.
+> realization of universal `linux-cpu`, confirm the additional Apple behavior, and record on that one Apple Silicon Mac
+> the macOS and arm64 Linux gate-host runs and the native arm64 base publication.
 
 ## Phase Objective
 
@@ -21,6 +32,15 @@ Nothing depends on that Apple-only dimension.
 It has two jobs: supply the accelerator realization only this substrate has, and confirm on real hardware
 the lower Phase 15 (host providers and the self-reference lift) Lima provider and every behavior the
 baseline lane cannot exercise — because a run on one architecture and provider validates only that lane.
+
+Its gate requires one gate hardware set, `macos/arm`, an Apple Silicon Mac, and every command the gate names runs on
+that machine, so the phase is never interrupted by a need to switch hardware. The machine fills two cells of § JJ's
+coverage matrix, Apple Silicon / Metal and `linux-cpu` on arm64, and this phase records the two gate-host runs it
+produces, the macOS gate host and the arm64 Linux gate host, together with the native arm64 base publication. The
+publication contract itself (§ FF) belongs to the lower [base-image phase](phase-23-base-image-and-warm-store.md);
+this phase runs its arm64 half, which only a native arm64 engine can run. The x86_64 Linux and Windows gate-host runs
+belong to the [NVIDIA GPU](phase-27-nvidia-gpu-substrate.md) and
+[Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) acceptance phases, each on the machine that produces them.
 
 ## What this phase confirms
 
@@ -55,23 +75,38 @@ listing them here is what keeps a static closure from silently dropping live cov
   A gate host that is not Apple never takes that branch, so one answer where there were two is
   confirmed here rather than asserted by the phase that unified it.
 
-## What one Apple visit records
+Beside those, the same machine produces the evidence that the host-portable sources and the base image hold on arm64,
+and this phase records it (§ II, § JJ, § FF):
 
-This phase declares exactly one substrate beyond the baseline (§ II), and its gate is the Apple hardware
-run above. But a hardware set is visited once (§ JJ), and Apple Silicon is the only hardware that carries
-three of the plan's cells at the same time:
+- the complete host static gate passes host-native on a **macOS** gate host and on an **arm64 Linux** gate host, each
+  recorded with its own dated evidence. The differences between those runs and another family's are the ones the
+  suites *declare* — a case skipped on one family carries an explicit platform condition naming the frame it needs — and
+  never an undeclared difference in totals. The § JJ absence guards are non-vacuous on each family, so a host-shaped
+  idiom reintroduced on either fails the gate there (Sprint 26.10);
+- the standalone documentation and structural quality tools build and run natively on both of those gate hosts against
+  the final source and policy identity, each host with its own receipt (Sprint 26.10);
+- the arm64 rolling base tags are published and qualified natively on this machine's arm64 Docker engine, each pulled
+  digest recorded and its compatibility smoke passing against that digest (Sprint 26.11).
 
-| Cell | Owned by |
-|---|---|
-| Apple Silicon / Metal substrate acceptance | this phase |
-| macOS gate host, host static gate | [phase 29](phase-29-host-portability-acceptance.md) |
-| arm64 Linux gate host, host static gate | [phase 29](phase-29-host-portability-acceptance.md) |
+The Linux family is split by architecture because § N builds every binary host-native: an arm64 Linux gate host compiles
+and self-tests genuinely different code from an x86_64 one, so neither is evidence for the other (§ JJ). None of these
+runs confirms a substrate. A gate host is identified by what it is rather than by how it came to exist, so the arm64
+Linux gate host, a container or VM that this Mac carries, is evidence for arm64 Linux and for no `linux-cpu` substrate
+gate, and the macOS run fills no cell of its own.
 
-An Apple visit therefore records all three before it ends: this phase's live matrix and Colima lane, the
-complete host static gate natively on macOS, and the same gate inside an arm64 Linux VM or container. None
-of the three is this phase's closure condition — § C forbids that, and phase 29 owns the two gate-host
-rows — but collecting them in one sitting is what stops the arm64 Linux cell from later demanding a second
-trip to the same machine.
+## What the Apple Silicon machine records
+
+This phase requires one gate hardware set, `macos/arm`, an Apple Silicon Mac (§ II). One machine fills two of the five
+cells of § JJ's coverage matrix and produces two gate-host runs, and this phase records all of them:
+
+- the cells: Apple Silicon / Metal, which the live matrix and the focused direct-Colima lane fill, and `linux-cpu` on
+  arm64, which the host static gate on an arm64 Linux gate host fills with no substrate claim;
+- the gate-host runs: the macOS gate host and the arm64 Linux gate host, each with the complete host static gate and the
+  standalone quality tools run natively, and each with its own dated evidence naming its family, architecture, and
+  machine (Sprint 26.10). The arm64 Linux run fills the `linux-cpu` cell and the macOS run fills no cell of its own;
+- the native arm64 base publication, run on this machine's own arm64 Docker engine (Sprint 26.11).
+
+No cell or run here needs another machine, and no other phase's gate asks this machine for evidence.
 
 ## Sprints
 
@@ -299,7 +334,7 @@ None. Both live lanes, the terminal audit, and the matching evidence measurement
 This phase's evidence covers the host-portable tree, so ordinary source change expires its claim —
 which § G names as the expected state for an acceptance phase between runs rather than as an unclosed
 phase. The claim is re-established by running the gate on an Apple Silicon host, not by re-recording a digest
-over a tree nothing re-tested. That visit also carries the macOS gate host and an arm64 Linux gate host.
+over a tree nothing re-tested. That machine also carries the macOS gate host and an arm64 Linux gate host.
 
 #### Deliverables
 
@@ -307,7 +342,7 @@ over a tree nothing re-tested. That visit also carries the macOS gate host and a
 - A gate-evidence row records the date, the gate host, the command as run, and the result.
 - The row names which program ran where two share a name, and prefers an invocation against the tree over a separately installed one.
 - The covers digest is re-measured over this phase's own paths and recorded.
-- Every cell this hardware can produce is recorded in the same visit, so the machine is not owed a second one.
+- Every cell this hardware can produce is recorded by this phase on the one machine, so no second machine is owed.
 
 #### Validation
 
@@ -362,8 +397,7 @@ The post-run measurement of the 31 covered files matches the pre-run measurement
 `d0f43dfbf6dc47459720e424ceb7ca73855905990313b028c10cc47c9bdd3ca2`. No covered source changes
 were needed. Those 31 files are the eight-root Apple provider scope Sprint 26.6 lists, the covers set this
 visit measures; the 25-root host-portable scope the Objective describes is first measured on Apple in
-Sprint 26.7. The same visit's complete macOS and arm64 Linux host static gates, including both
-Cabal workspaces, are recorded in [phase 29, Sprint 29.5](phase-29-host-portability-acceptance.md).
+Sprint 26.7.
 After closure, `cabal test hostbootstrap-core-test --test-options='--pattern DocValidatorSpec' --test-show-details=direct`
 passes 11/11 in 2.77 seconds, checking status harmony, governed documentation, and the recorded
 evidence against the tree. `git diff --check` passes.
@@ -469,7 +503,7 @@ and image sets, the registry-credential file's hash, and the Lima listing are by
 snapshot, and no lane or run leftover (profile, context, isolated home, or stage tarball) survives.
 
 A separate native macOS process probe compiles `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`
-from this tree, byte-identical to the file the host-portability digest covers, and uses the daemon's exact
+from this tree, byte-identical to the file this phase's covers digest now measures, and uses the daemon's exact
 `hostbootstrap-demo.accelerator.owner` key and `hostbootstrap-demo/accelerator-daemon\n` payload in a temporary
 protected store. A live holder that has published the ownership claim with `ExpectAbsent` excludes a competing
 entry. After `SIGKILL` ends the holder without running its bracket finalizer, a successor in a fresh process
@@ -481,8 +515,7 @@ that a live daemon was killed during the matrix.
 
 The 31 covered files measure `d0f43dfbf6dc47459720e424ceb7ca73855905990313b028c10cc47c9bdd3ca2` before the
 static legs, before the matrix, and after both lanes and the audit, matching the original digest below; no
-covered source change was needed. The same visit's complete macOS and arm64 Linux host static gates, including
-both Cabal workspaces, are recorded in [phase 29, Sprint 29.5](phase-29-host-portability-acceptance.md).
+covered source change was needed.
 After closure, `cabal test hostbootstrap-core-test --test-options='--pattern DocValidatorSpec' --test-show-details=direct`
 passes 11/11 in 3.03 seconds, checking status harmony, governed documentation, and the recorded evidence
 against the tree. `git diff --check` passes.
@@ -559,8 +592,8 @@ leases. The complete Production data tree and terminal records, post-Production 
 all five identities, and operator test config are unchanged. Ambient Colima `default`, its
 budget/configuration, Docker context, 38 container identities, 11 image entries, and
 credential-configuration hashes match the fresh pre-live baseline. All three owned observers
-stop cleanly at 20:08:08 UTC. Phase 29 records this visit's complete native macOS and arm64
-Linux static gates. The 2026-10-17 lane below retains its original date and source provenance.
+stop cleanly at 20:08:08 UTC. The 2026-10-17 lane below
+retains its original date and source provenance.
 
 After Phase 24's closing native `DocValidatorSpec` passes 11/11 at 20:14:47 UTC,
 the separate opted-in native command
@@ -682,7 +715,7 @@ native build, local-image consumer smoke, publication, explicit pull, and pulled
 smoke. The affected rolling tag is `docker.io/tuee22/hostbootstrap:basecontainer-cpu-arm64`.
 Its pulled digest is
 `docker.io/tuee22/hostbootstrap@sha256:c5bedce2f8cc9bcdc82d46eedfda9bb10bbb2837b64d59258a777a18988590cf`.
-Phase 23 records the publication; every fresh demo guest pulls that digest.
+Every fresh demo guest pulls that digest.
 
 From the repository root,
 `poetry run hostbootstrap run --project-root demo test init` passes, then
@@ -723,13 +756,12 @@ After Colima, the ambient Docker context remains `colima`; the `default` profile
 at 9 CPUs, 32 GiB memory, and 512 GiB disk, and `incus` remains Stopped at 2 CPUs, 2 GiB memory,
 and 100 GiB disk. Both profile configuration hashes and the Docker credential-configuration hash
 match preflight. Unrelated ambient workloads are preserved. The separately owned arm64 Linux
-static-gate container belongs to the same visit's host-portability evidence, not the demo lifecycle.
+static-gate container belongs to the same visit's gate-host evidence, not the demo lifecycle.
 
 The supporting native host static gate passes in full, including the demo workspace leg and both
 Python commands. The finalized core refresh passes 2,552/2,552 in 453.84 seconds; the demo target
 passes 159/159 in 5.45 seconds; the final Python runner passes 251/251 in 1.89 seconds.
-Sprint 29.5 records the same visit's complete macOS and arm64 Linux static gates against that phase's
-own 857-file scope. These static runs establish their own gate hosts, not additional substrate claims.
+These static runs establish their own gate hosts, not additional substrate claims.
 The earlier Apple visits retain their original dates, source scopes, commands, and digests.
 The post-Colima read-only audit at 18:04 UTC independently confirms the same Production-data,
 installed-identity, test-config, terminal-record, process, and Lima results. The closing native
@@ -785,17 +817,17 @@ write cannot be hit from outside the process, so the pid-less owner record left 
 Closure requires, on an Apple Silicon host against a tree whose Sprint 24.43 work is complete: both kill
 points above run, each recorded with its date, host, the killed PID, the successor PID, the `project up` exit
 code, the accelerator result, and a read-back of the protected store showing the owner record absent after
-`project down`; neither recovery uses `limactl`, `rm`, or a direct protected-store edit. The same visit
-re-runs this phase's declared gate, because the source change Sprint 24.43 makes expires this phase's
-evidence, and its record names the runtime-assigned loopback port of the host accelerator listener each
-variant's daemon dialed alongside that variant's `e2e-tabs` arithmetic result.
+`project down`; neither recovery uses `limactl`, `rm`, or a direct protected-store edit. The same machine
+re-runs this phase's declared live gate (the matrix and the focused direct-Colima lane), because the source change
+Sprint 24.43 makes expires this phase's evidence, and its record names the runtime-assigned loopback port of the host
+accelerator listener each variant's daemon dialed alongside that variant's `e2e-tabs` arithmetic result.
 
 #### Remaining Work
 
-- At the next Apple Silicon visit, after Sprint 24.43 closes: run kill point A and kill point B against
+- On the Apple Silicon Mac, once Sprint 24.43 closes: run kill point A and kill point B against
   Production `project up` and record each as Validation states.
-- Same visit: run this phase's declared gate (the `10/10` matrix and the focused direct-Colima lane) and its
-  terminal and digest audits, and record the gate-evidence row, including the host accelerator listener's
+- On the same machine: run this phase's declared live gate (the `10/10` matrix and the focused direct-Colima lane) and
+  its terminal and digest audits, and record the gate-evidence row, including the host accelerator listener's
   runtime-assigned loopback port each variant's daemon dialed.
 
 ### Sprint 26.9: Platform journey evidence [Planned]
@@ -820,6 +852,102 @@ Run the phase’s existing full matrix and platform-specific obligations. Match 
 
 Record the real platform campaign and reconcile the complete routed journey roster.
 
+### Sprint 26.10: Gate-host acceptance on macOS and arm64 Linux [Planned]
+
+**Status**: Planned
+**Implementation**: none — this sprint records a run
+**Substrates**: apple-silicon
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [platform testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Record the complete host static gate (§ JJ) passing host-native on the two gate hosts this phase's Apple Silicon Mac
+produces: the macOS gate host, which is the Mac itself on arm64, and an arm64 Linux gate host, an aarch64 Ubuntu
+container or VM that the same Mac carries through Colima or Lima. The arm64 Linux run fills the `linux-cpu` on arm64
+cell of § JJ's coverage matrix and the macOS run fills no cell of its own. A gate host is identified by what it is, so
+each run is evidence for its own family and architecture and for no substrate. Both runs, and the standalone
+documentation and structural tools beside them, execute on this one machine against the same unchanged covered source,
+so no second machine is owed.
+
+#### Deliverables
+
+- On the macOS gate host, `cd core && cabal build all` and all four commands of the host static gate (§ JJ), each from
+  the repository root, with the Poetry environment resolved from `pyproject.toml` on that host.
+- The same on an arm64 Linux gate host: an init-enabled aarch64 Ubuntu container or VM carried by the Mac, holding the
+  working-tree bytes and the real checkout metadata in its own filesystem with no host bind mount, Docker socket, or
+  registry credential, and with its Python environment resolved inside it. A container needs a reaping PID 1, which
+  Docker's init supplies, for the hard-parent-death case of the Colima suite to observe its grandchild. No project
+  ensure or provider step creates this gate host (§ JJ).
+- Each run at that host's default open-file limit, with the soft limit recorded in its row.
+  [Sprint 25.31](phase-25-documentation-reconciliation.md) makes the test sources read strictly; this sprint records
+  the run that holds them to that limit.
+- Each run's total differs from another family's only through conditions the suites declare, every conditional test
+  group meets its declared case count, no case is skipped, and the § JJ absence guards are non-vacuous on that family.
+- The standalone documentation and structural quality tools (the documentation checker, the source inventory and the
+  readability check of the shared quality package) built and run natively on both gate hosts, one receipt per host
+  naming the actual compiler, source selection, platform branches, and checker and policy identity.
+- This phase's covers digest measured before and after each run, so each row names the tree it tested.
+- One dated gate-evidence row per gate host, recording its family, architecture and machine, the toolchain versions,
+  each command as run with its total and duration, and the measured digest.
+
+#### Validation
+
+Run on the Apple Silicon Mac this phase declares: the macOS run natively on the Mac and the arm64 Linux run inside the
+container or VM it carries, with no second machine. Per host, record the OS version, the toolchain versions, each
+command with its total and duration, the soft open-file limit in force, and the covers digest before and after the run.
+For each quality-tool receipt verify the source inventory, UTF-8, case and path handling, required CPP coverage, tool
+and policy identity, and retained warnings. A run on one gate host never stands in for the other, and a host without a
+run stays outstanding.
+
+#### Remaining Work
+
+Run `cd core && cabal build all` and the four host static gate commands on the macOS gate host and on an arm64 Linux
+gate host, run the standalone quality tools natively on both, and record each host's dated row against its measured
+covers digest.
+
+### Sprint 26.11: Native arm64 base publication and qualification [Planned]
+
+**Status**: Planned
+**Implementation**: none — this sprint records a run
+**Substrates**: apple-silicon
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [base publisher](../documents/engineering/base_image.md), [build and release](../documents/engineering/build_release.md).
+
+#### Objective
+
+Publish and qualify the arm64 rolling base tags natively, on this phase's Apple Silicon Mac, whose Docker engine is
+arm64. Native-architecture enforcement refuses emulation (§ FF), so an emulated build is no substitute and no other
+machine supplies this run. The [base-image phase](phase-23-base-image-and-warm-store.md) owns the publication contract
+that both architectures execute and runs the amd64 tags on its own hardware; this sprint is the arm64 half of that
+contract. The arm64 publication under Recorded runs predates this phase's ownership and was measured at an earlier
+covers digest, so it is not evidence for the current source.
+
+#### Deliverables
+
+- For each affected flavor (the cpu tag, and the cuda tag when it is built on demand), the canonical
+  `poetry run hostbootstrap base build-and-push --flavor <flavor> --arch arm64` from the repository root: the
+  repository source preflight, the cold native build from the current compatible upstream versions, the compatibility
+  smoke against the fresh local image, the push, the pull, and the smoke against the pulled digest.
+- Only the affected tags are published: those whose inputs, `docker/basecontainer.Dockerfile` and the warm-store inputs
+  under `core/warm-deps/`, differ from the recorded publication. A partial publication names the tags actually changed.
+- Each published tag's pulled digest, flavor, architecture, and policy version, as the command and its smoke report them.
+- The quality smoke steps run as root and as uid 65534, and each quality tool's ELF machine matches the image machine.
+- The compatibility consumer exercises the shared rule: it refuses a failing common rule beside its passing control.
+- A dated gate-evidence row naming this machine, the command, the pulled digests, and this phase's covers digest.
+
+#### Validation
+
+Record each architecture, flavor, policy version and pulled digest. Demonstrate that the compatibility consumer
+exercises the shared rule. Record that the quality smoke steps ran as root and as uid 65534 and that each tool's ELF
+machine matched the image machine. A partial publication identifies the tags actually changed. Docker Hub
+authentication is the user's: if the Docker CLI is logged out, or Docker Hub refuses the login as missing or expired,
+the sprint stops and asks the user to run `docker login`, resumes once the user has logged in, and never requests,
+prints, copies, or writes the credential.
+
+#### Remaining Work
+
+Run the canonical native arm64 base build-and-push for each affected flavor on this machine's arm64 Docker engine, and
+record the pulled digests, the root and uid 65534 quality smoke, the ELF machine match, and the tags actually changed.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
@@ -835,15 +963,48 @@ from `core/` reporting `33/33 passed`, followed by terminal ownership, Productio
 preservation, ambient-state, and source-digest audits ; pass ;
 covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 
+The three rows below record the macOS gate-host run, the arm64 Linux gate-host run, and the arm64 rolling-tag
+publication that this phase's machine produces. Each establishes only its own run, at the covers digest it names and
+for no other source.
+
+**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
+Apple M1 Max, 64 GiB memory, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.3.2,
+repository-venv Python 3.14.3 ; `cabal build all` and plain `cabal test all` from `core/`,
+`cabal build all -j1`, plain `cabal test all`, and
+`cabal test hostbootstrap-demo-test --test-show-details=direct --test-options=--hide-successes`
+from `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+**Gate evidence**: 2026-10-20 ; `hostbootstrap-portability-arm64-20261020-335fac`, aarch64 Ubuntu
+24.04.5 LTS container, Linux 6.8.0-100-generic, carried by `MacBookPro` through Colima,
+capped at 4 CPUs and 10 GiB memory with no swap, GHC 9.12.4, Cabal 3.16.1.0, Python 3.12.3,
+Poetry 2.5.1 ; `cabal build all -j1` and
+`cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` from `core/`,
+`cabal build all -j1`, `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes`,
+and `cabal test hostbootstrap-demo-test -j1 --test-show-details=direct --test-options=--hide-successes`
+from `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root,
+inheriting `CABAL_DIR=/opt/cache/cabal` ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+**Gate evidence**: 2026-12-11 ; Apple M1 Max MacBook, native arm64 macOS 27.2 with a dedicated Colima profile (aarch64, 4 vCPUs, 14 GiB, 120 GiB) ; `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` (source preflight, build, local compatibility smoke, push, pull, and smoke against the pulled digest `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`) ; pass ; covers c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847
+
 ## Remaining Work
 
 - Sprint 26.8: the live kill-and-restart of the host accelerator daemon on Darwin (daemon killed, launcher
-  killed), resolved by the next `project up`, plus the declared gate re-run recording the host accelerator
-  listener's runtime-assigned loopback port, at the next Apple Silicon visit.
+  killed), resolved by the next `project up`, plus the declared live gate re-run recording the host accelerator
+  listener's runtime-assigned loopback port, on the Apple Silicon Mac.
 
 - Sprint 26.9: Record the real platform campaign and reconcile the complete routed journey roster. The campaign runs from the macOS
   host: from inside an aarch64 Lima guest the linux-cpu realization is an Incus VM and that guest has no nested virtualization, so a
   2026-12-11 attempt there refused with “ensure kvm: /dev/kvm not found”.
+
+- Sprint 26.10: run `cd core && cabal build all` and the four host static gate commands natively on the macOS gate host
+  and on an arm64 Linux gate host, each at its default open-file limit, run the standalone documentation and structural
+  quality tools natively on both, and record each host's dated row against its measured covers digest.
+
+- Sprint 26.11: run the canonical native arm64 base build-and-push for each affected flavor on this machine's arm64
+  Docker engine, and record the pulled digests, the root and uid 65534 quality smoke, the ELF machine match, and the
+  tags actually changed.
 
 ## Documentation Requirements
 
@@ -851,10 +1012,17 @@ covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 - `documents/architecture/build_and_run_model.md` — the Apple realization's place in the provider dispatch.
 
 **Engineering contracts:**
-- `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
+- `documents/engineering/testing.md` — the gate kinds this phase closes on and the runs it records, including the
+  macOS and arm64 Linux gate-host runs.
 - `documents/engineering/lima.md` — the Lima provider lifecycle.
 - `documents/engineering/accelerator_daemon.md` — the Metal worker and host-native placement.
+- `documents/engineering/code_check_doctrine.md` — the standalone documentation and structural tools run natively on
+  both gate hosts.
+- `documents/engineering/base_image.md` and `documents/engineering/build_release.md` — the native arm64 publication
+  and the pulled-digest evidence it records.
 
 **Cross-references to verify:**
 - `documents/operations/demo_runbook.md` — the Apple sequence, the duration envelope, and the pristine-host
   precondition.
+- `development_plan_standards.md` § II, § FF, and § JJ name this phase as the owner of the Apple Silicon cells, the
+  macOS and arm64 Linux gate-host runs, and the native arm64 publication.

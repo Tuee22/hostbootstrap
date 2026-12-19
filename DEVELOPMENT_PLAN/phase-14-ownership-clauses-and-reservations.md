@@ -8,7 +8,7 @@ Phase 11 (prepared operations and preconditions)
 and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` to
 qualify the stale-version release assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` ; pass ; covers a56e43a9f9ef886e91b4938ca03a829afe2246311e21f1bac4dbfac1b0ca0039
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` ; pass ; covers 9cd0644d2a323c99a9a39a4cd45ae70a3a6b735a912b6115c42675ed0f9386f9
 **Evidence covers**: `quality/scopes/14.yaml`
 
 > **Purpose**: Define the four Locked-Origin Identity Ownership clauses once, supply the one seam that
@@ -1135,7 +1135,7 @@ point"), the wall reports `HostWallUnsupported`, and the link's target bytes are
 reparse point. What `OwnershipWindowsSpec` itself holds on every gate host is the source guard that every
 observation opens with the no-follow flag and that the non-regular predicate includes the reparse
 attribute. And the row's Windows-family compilation is
-evidence the [host-portability acceptance phase](phase-29-host-portability-acceptance.md) produces, since
+evidence the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) produces, since
 that is the phase declaring the hardware (§ C).
 
 Dated 2026-08-18 validation evidence (x86_64-linux, GHC 9.12.4, Cabal 3.16.1.0): `OwnershipWindowsSpec`
@@ -2231,7 +2231,7 @@ and `poetry run python -m hostbootstrap.test_all` passed 231.
 **Coverage owed rather than claimed (§ NN).** `WslGlobalWallHostSpec` now runs against whichever row the
 gate host supplies, so its twenty cases are evidence about the Windows row only on a Windows gate host.
 This Linux run is evidence for the POSIX row alone; the same suite's confirmation against the Windows
-row is the [host-portability acceptance phase](phase-29-host-portability-acceptance.md)'s, because that
+row is the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md)'s, because that
 claim needs a second machine and § C forbids a baseline phase owing hardware it does not declare.
 
 Several refusals of the driver are reached by no case. "clause 4 refuses to delete a replaced managed
@@ -5284,11 +5284,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 14.47: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline reservation-ownership-controls --test-show-details=direct` passed (1 case in 18.41 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 14 covers digest measured 9cd0644d2a323c99a9a39a4cd45ae70a3a6b735a912b6115c42675ed0f9386f9 after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` ; pass ; covers a56e43a9f9ef886e91b4938ca03a829afe2246311e21f1bac4dbfac1b0ca0039
 **Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, Ubuntu 24.04.5 x86_64 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ;
 `cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ;
 pass ; covers in-gate

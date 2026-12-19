@@ -7,7 +7,7 @@
 and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` to
 qualify the stale-version write assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 0221013528f7144a47e91f6ee8984b98ac6abfc099c5d986c89990fac21c49c6
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 4d79cbc6f377727185b78fd8d2e037bd781efc32312e7c386e53ad3cfc0bfa19
 **Evidence covers**: `quality/scopes/4.yaml`
 
 > **Purpose**: Provide the one durable, exclusively entered, versioned record store every later ownership,
@@ -266,7 +266,7 @@ implementation, because its producer inventory exceeds § G's three-module produ
   intact for an owner-aware recovery; absence of the new key never licenses fresh acquisition over them.
 - No claim of cross-family acceptance is owed here: § C closes this baseline phase on its declared Linux
   CPU gate. The same host-portable cases run in the Windows static gate here, and macOS confirmation is
-  owned by the host-portability acceptance phase's declared gate.
+  owned by the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md)'s declared gate.
 
 #### Validation
 
@@ -492,7 +492,10 @@ are distinct on all supported filesystems.
 `AuthoritySpec` refuses `Alpha`, `é`, `٣`, `nul`, `CON`, `com1.rec`, `a.`, and an overlong ASCII key;
 it admits `alpha-1_b.c` and a legal 200-byte boundary key. The exhaustive codec and separate-record
 cases pass unchanged. The complete core gate verifies every migrated caller under the stricter key
-constructor; cross-family confirmation remains the phase 29 acceptance obligation.
+constructor; cross-family confirmation remains the obligation of the three acceptance phases (§ II), each on
+its own machine: the [Apple Silicon](phase-26-apple-silicon-substrate.md),
+[NVIDIA GPU](phase-27-nvidia-gpu-substrate.md), and
+[Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) acceptance phases.
 
 `AuthoritySpec` passed "record keys are ASCII, case-free and filesystem-distinct" and the
 scalar/path-injection, exhaustive codec, separate-record and maximum-length boundary cases.
@@ -574,7 +577,10 @@ sync. The protected record protocol composes those primitives under its temporar
   device flush through the published regular file's writable descriptor, avoiding an unsupported
   directory-ioctl assumption. Durability assumes the filesystem/device honor their successful flush requests.
   Apple's documented distinction between fsync and full device flush is part of this introducing contract,
-  not a later correction. Cross-family runtime confirmation belongs to phase 29's declared gate.
+  not a later correction. Cross-family runtime confirmation belongs to the three acceptance phases (§ II),
+  each on its own machine: the [Apple Silicon](phase-26-apple-silicon-substrate.md),
+  [NVIDIA GPU](phase-27-nvidia-gpu-substrate.md), and
+  [Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) acceptance phases.
 - Windows publishes through `MoveFileEx` with replacement and the SDK's write-through flag, excluding
   copy-across-volume behavior. Its private path handling retains absolute local/UNC long-path support.
   POSIX retains atomic `renameFile` within the same directory.
@@ -740,11 +746,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,082 core cases in
 
 None.
 
+### Sprint 4.9: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline store-writes-controls --test-show-details=direct` passed (1 case in 18.42 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 4 covers digest measured 4d79cbc6f377727185b78fd8d2e037bd781efc32312e7c386e53ad3cfc0bfa19 after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 0221013528f7144a47e91f6ee8984b98ac6abfc099c5d986c89990fac21c49c6
 **Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate

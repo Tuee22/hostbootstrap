@@ -1056,10 +1056,22 @@ C++ worker (accelerator_daemon.md § Substrate Matrix).
 -}
 demoLinuxCpuChainAt :: Substrate -> Maybe FilePath -> LiftContext -> ProjectConfig configScope -> [Step]
 demoLinuxCpuChainAt sub root providerContext cfg =
-    demoVmBackedStackAt sub root providerContext cfg
-        ++ [ declaredInClusterAcceleratorStep cfg $
-                demoProjectStep "deploy-accelerator-daemon" "deploy the in-cluster accelerator daemon pod (Linux CPU: clang++ C++ worker, dials the web ClusterIP)" demoContainerFrame (changed (deployAcceleratorDaemonAction cfg))
-           ]
+    selectProductionRecovery (demoVmBackedStackAt sub root providerContext cfg <> [accelerator])
+  where
+    accelerator =
+        declaredInClusterAcceleratorStep cfg $
+            demoProjectStep "deploy-accelerator-daemon" "deploy the in-cluster accelerator daemon pod (Linux CPU: clang++ C++ worker, dials the web ClusterIP)" demoContainerFrame (changed (deployAcceleratorDaemonAction cfg))
+    selectProductionRecovery
+        | runProfile cfg == ProductionRun = map declareRecovery
+        | otherwise = id
+    declareRecovery step
+        | Step.stepIdentity step `elem` nativeProviderSteps = Step.withNativeProviderReverse step
+        | Step.stepIdentity step `elem` containedWork = Step.withoutOwnResourceRecord step
+        | otherwise = step
+    nativeProviderSteps = map CoreStepIdentity [DeployVMId, CopySourceId]
+    containedWork =
+        map CoreStepIdentity [BuildPbId, BuildImageId, ContextInitId, DeployChartId, ExposePortId]
+            <> map (ProjectStepIdentity . demoStepId) ["deploy-object-store", "push-image", "deploy-accelerator-daemon"]
 
 {- | Select the demo's chain. The chain shape must be a pure function of the ROOT
 parameters (§ Y): a WSL2 VM on a Windows GPU host detects @linux-gpu@ through GPU

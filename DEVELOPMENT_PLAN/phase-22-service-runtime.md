@@ -9,7 +9,7 @@ uncovered-route and dropped-engine assertions on the isolated prefix.
 Also qualify the service-owned routed Playwright fixture and exact expected/collected/completed inventory on a deployed route with
 `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` from `quality/routed-service/`.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` from guest `core/` (168 cases in 100.98 s) and `cabal test --offline routed-service-controls --test-show-details=direct` (1 of 1 in 23.55 s) and `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` (2 of 2 in 45.26 s over the republished cpu base image with Playwright 1.66.0) from `quality/routed-service/` ; pass ; covers fdcf6d31453897d804123af6ee30190ddf1f66d86510a07cdadb541c4798dcdb
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` from guest `core/` (168 cases in 156.03 s) and `cabal test --offline routed-service-controls --test-show-details=direct` (1 of 1 in 32.96 s) and `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` (2 of 2 in 181.52 s over the published cpu base image pulled to the desktop's Docker for this run) from `quality/routed-service/` ; pass ; covers a17775d1d94a3ed9fa1107ba2aac595271ae97f8b8d8c7d703c5eda0d8715625
 **Evidence covers**: `quality/scopes/22.yaml` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 
 > **Purpose**: Make a project's long-running workload a service variant, selected by a signed activation and
@@ -1394,11 +1394,43 @@ observation on the deployed topology is Sprint 22.25's record, never this sprint
 
 None. The lane's live observation is recorded by Sprint 22.25.
 
+### Sprint 22.28: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds (109 minutes of wall time with the build) in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0, kubectl 1.36.1, Helm 4.3.1) with the soft open-file limit at 1,048,576 and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host` set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). The live `service run` ran through the guest's focused `CLISpec` group (168 cases in 156.03 seconds). On the desktop, `cabal test --offline routed-service-controls --test-show-details=direct` passed (1 case in 32.96 seconds) and `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` passed both cases in 181.52 seconds on the desktop's Docker, whose first step pulled the published base image. No source covered by this phase was edited during these runs; the Phase 22 covers digest measured a17775d1d94a3ed9fa1107ba2aac595271ae97f8b8d8c7d703c5eda0d8715625 after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` from guest `core/` (168 cases in 100.98 s) and `cabal test --offline routed-service-controls --test-show-details=direct` (1 of 1 in 23.55 s) and `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` (2 of 2 in 45.26 s over the republished cpu base image with Playwright 1.66.0) from `quality/routed-service/` ; pass ; covers fdcf6d31453897d804123af6ee30190ddf1f66d86510a07cdadb541c4798dcdb
 **Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` from guest `core/` (145 cases) ; pass ; covers f3645c4849cf60f825b18802c92d0b42295e2dc8af0cd003b47c3142464147e6
 
 ## Remaining Work

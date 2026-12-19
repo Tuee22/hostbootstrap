@@ -59,6 +59,7 @@ module HostBootstrap.Quality.Documentation (
     checkDoneSprintRemainingWork,
     checkDonePhaseRemainingWork,
     checkSubstrateBudget,
+    checkGateHardware,
     checkLegacyLedger,
     checkContractOwnership,
     checkArchitectureDrift,
@@ -91,7 +92,7 @@ import qualified Data.ByteString as ByteString
 import Data.Char (isAlphaNum, isDigit, toLower)
 import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortOn, tails)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -225,6 +226,7 @@ validateWith selection profile root = do
             ]
         ownershipChecks =
             [ (SubstrateBudget, each phaseDocs checkSubstrateBudget)
+            , (GateHardware, each phaseDocs checkGateHardware)
             , (LegacyLedger, checkLegacyLedger root)
             , (ContractOwner, checkContractOwnershipWith contracts root)
             , (TerminalAcceptance, checkAcceptanceTerminal root phaseDocs)
@@ -1144,42 +1146,123 @@ checkDonePhaseRemainingWork root file = do
         (l : _) -> "None" `isPrefixOf` trim l
         [] -> False
 
-{- | § II: every @**Substrates**@ declaration draws from the closed set, and each
-declares at most one substrate beyond the @linux-cpu@ baseline, so no phase is
-unclosable on a single machine.
+{- | § II: every @**Substrates**@ declaration draws from the closed set, and the
+phase /document/ as a whole declares at most one substrate beyond the
+@linux-cpu@ baseline, so no phase is unclosable on a single machine.
 
 A declaration is a comma-separated list of tokens (@linux-cpu, nvidia@ is the
-baseline plus one accelerator); each token must be in 'substrateVocabulary', and the
-at-most-one rule counts the distinct non-baseline tokens.
+baseline plus one accelerator); each token must be in 'substrateVocabulary'.
+The budget is counted across the header and every sprint together, because the
+machine a phase closes on is the one its whole document needs: a header that
+declares the baseline above a sprint declaring @windows@, or an @apple-silicon@
+header above an @nvidia@ sprint, each budget one declaration at a time and
+together need two machines. A baseline header (@linux-cpu@, @none@ or
+@none (static)@) is therefore also refused when any sprint declares an
+accelerator, since the phase's gate would then wait on hardware its header does
+not name. The dated narrative of a sprint is history and is not read.
 
-Both halves read /every/ declaration. Reading one value per document covered 30
-of the plan's 406 and is why an em-dash stood in a sprint's substrate field: the
-budget rule was never the part that was failing to hold.
+Every declaration is read, not one value per document: reading one value covered
+30 of the plan's 406 and is why an em-dash stood in a sprint's substrate field.
 -}
 checkSubstrateBudget :: FilePath -> FilePath -> IO [Violation]
 checkSubstrateBudget root file = do
     ls <- readLines file
     let rel = rrel root file
-        declarations = fieldBlockValues "Substrates" ls
-        tokens raw = filter (not . null) (map trim (splitOnComma raw))
-        splitOnComma text = case break (== ',') text of
-            (token, []) -> [token]
-            (token, _ : rest) -> token : splitOnComma rest
-        overBudget raw =
-            let special = nub [t | t <- tokens raw, t `elem` ["apple-silicon", "nvidia", "windows"]]
-             in [ Violation
-                    rel
-                    ("phase declares more than one non-baseline substrate: " ++ unwords special)
-                | length special > 1
-                ]
+        header = phaseHeaderBlock ls
+        headerDeclarations = fieldBlockValues "Substrates" header
+        sprintDeclarations = fieldBlockValues "Substrates" (drop (length header) ls)
+        declarations = headerDeclarations ++ sprintDeclarations
+        accelerators declared = nub [t | raw <- declared, t <- substrateTokens raw, t `elem` acceleratorSubstrates]
+        headerSpecial = accelerators headerDeclarations
+        sprintSpecial = accelerators sprintDeclarations
+        wholeDocument = accelerators declarations
+        overBudget =
+            [ Violation
+                rel
+                ("phase declares more than one non-baseline substrate: " ++ unwords wholeDocument)
+            | length wholeDocument > 1
+            ]
+        baselineHeader =
+            [ Violation
+                rel
+                ( "phase header declares the baseline but a sprint declares "
+                    ++ unwords sprintSpecial
+                    ++ "; the header names the machine the phase needs"
+                )
+            | null headerSpecial
+            , not (null sprintSpecial)
+            ]
         unknown raw =
             [ Violation
                 rel
                 ("substrate declaration is not one of " ++ unwords substrateVocabulary ++ ": " ++ token)
-            | token <- if null (tokens raw) then [raw] else tokens raw
+            | token <- if null (substrateTokens raw) then [raw] else substrateTokens raw
             , token `notElem` substrateVocabulary
             ]
-    pure (concatMap overBudget declarations ++ concatMap unknown declarations)
+    pure (overBudget ++ baselineHeader ++ concatMap unknown declarations)
+
+-- | The tokens of one @**Substrates**@ declaration, split on commas.
+substrateTokens :: String -> [String]
+substrateTokens raw = filter (not . null) (map trim (splitOnComma raw))
+  where
+    splitOnComma text = case break (== ',') text of
+        (token, []) -> [token]
+        (token, _ : rest) -> token : splitOnComma rest
+
+-- | The substrates that need hardware beyond the @linux-cpu@ baseline.
+acceleratorSubstrates :: [String]
+acceleratorSubstrates = ["apple-silicon", "nvidia", "windows"]
+
+{- | § A, § C, § II: a phase's gate names at most one gate hardware set, and the one
+a non-baseline phase names is the one its substrate implies.
+
+The closed set is @macos/arm@, @linux/cuda@ and @windows/cuda@ (see
+'gateHardwareFor'). The phase header's @**Gate**@ field is read whole, as its
+continuation lines are joined first, and a token counts wherever it appears in
+it. Two sets is the failure the standard names: a gate that waits for one
+machine and then another is the interruption by a change of hardware the
+one-machine rule exists to prevent. A header that declares @apple-silicon@,
+@nvidia@ or @windows@ is further refused when its gate names a set other than
+@macos/arm@, @linux/cuda@ or @windows/cuda@ respectively. A baseline phase may
+name one set (the Incus and base-image gates name @linux/cuda@); a gate that
+names none is not read as a refusal, because the baseline gates are pure-static
+or @linux-cpu@ ones.
+
+Only the header's declarations are read. A sprint's @Validation@ is dated history,
+and the sprint narrative is free to name any machine that produced it.
+-}
+checkGateHardware :: FilePath -> FilePath -> IO [Violation]
+checkGateHardware root file = do
+    ls <- readLines file
+    let rel = rrel root file
+        header = phaseHeaderBlock ls
+        gate = fromMaybe "" (fieldBlockValue "Gate" header)
+        named = [token | token <- gateHardwareTokens, token `isInfixOf` gate]
+        declared = nub [t | raw <- fieldBlockValues "Substrates" header, t <- substrateTokens raw, t `elem` acceleratorSubstrates]
+        tooMany = [Violation rel ("gate names more than one gate hardware set: " ++ unwords named) | length named > 1]
+    pure (tooMany ++ concatMap (wrongGateHardware rel named) declared)
+
+-- | The refusals for a gate that names hardware other than the one a declared substrate implies.
+wrongGateHardware :: FilePath -> [String] -> String -> [Violation]
+wrongGateHardware rel named substrate = case gateHardwareFor substrate of
+    Nothing -> []
+    Just expected -> [Violation rel (describe token expected) | token <- named, token /= expected]
+  where
+    describe token expected =
+        "gate names "
+            ++ token
+            ++ " but the phase declares "
+            ++ substrate
+            ++ ", whose gate hardware is "
+            ++ expected
+
+-- | The closed set of gate hardware a @**Gate**@ field may name.
+gateHardwareTokens :: [String]
+gateHardwareTokens = ["macos/arm", "linux/cuda", "windows/cuda"]
+
+-- | The gate hardware a non-baseline substrate implies.
+gateHardwareFor :: String -> Maybe String
+gateHardwareFor substrate = lookup substrate [("apple-silicon", "macos/arm"), ("nvidia", "linux/cuda"), ("windows", "windows/cuda")]
 
 {- | The closed set a @**Substrates**@ declaration draws from.
 
@@ -2572,6 +2655,7 @@ identifierAllowlist =
     , "checkEntryDocAgreement"
     , "checkGateEvidence"
     , "checkGateEvidenceLegs"
+    , "checkGateHardware"
     , "checkFencedHaskell"
     , "checkIdentifierAllowlistLive"
     , "checkUtf8Encoding"

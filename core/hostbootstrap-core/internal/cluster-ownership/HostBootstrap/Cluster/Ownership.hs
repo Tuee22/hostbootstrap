@@ -46,6 +46,7 @@ module HostBootstrap.Cluster.Ownership (
     OwnedCluster (..),
     ownedClusterClaim,
     ownedClusterRecordKey,
+    clusterExposureRecordKey,
     ownedNodeRecordKey,
     ownedClusterNodeNames,
 
@@ -262,6 +263,12 @@ answers about.
 ownedClusterRecordKey :: OwnedCluster -> Either ProtectedError RecordKey
 ownedClusterRecordKey owned =
     mkRecordSegment ("cluster:" <> Text.pack (ownedClusterName owned)) >>= mkRecordKey
+
+-- | The cluster's exposure is recorded beside its node bindings.
+clusterExposureRecordKey :: String -> Either ProtectedError RecordKey
+clusterExposureRecordKey name = do
+    cluster <- mkRecordSegment ("cluster:" <> Text.pack name)
+    mkRecordKey (cluster <> recordTupleSeparator <> "exposure")
 
 {- | The protected-store key one node's own durable record lives under.
 
@@ -1065,8 +1072,8 @@ releaseRecoveredOwnedCluster ::
 releaseRecoveredOwnedCluster cfg session key owned =
     releaseClusterForClaim RemoveOwnedNodeContainers (ownedClusterClaim owned) cfg session key owned
 
-{- | Recovery must confirm the exact retained claim and inventory before the
-cluster-wide delete can reach any container selected by the driver.
+{- | Confirm the retained claim and node inventory. A published relay also
+requires exact live node identities before either resource can be removed.
 -}
 verifyRecoveredOwnedCluster ::
     HostConfig ->
@@ -1079,26 +1086,50 @@ verifyRecoveredOwnedCluster cfg session key owned = do
     listed <- listProtectedRecords session
     case validateStored retained listed of
         Left failure -> pure (Left failure)
-        Right claim -> do
+        Right (claim, hasExposure) -> do
             report <- interpret cfg (listClusterNodeNamesCommand (ownedClusterName owned))
-            pure $ do
-                observed <- either (Left . malformed . Text.pack) Right report
-                if capturedExit observed == ExitSuccess && null (capturedStderr observed)
-                    then Right ()
-                    else Left (malformed "the runtime refused the exact cluster node inventory")
-                let names = lines (capturedStdout observed)
-                if names == nub names && all (`elem` ownedClusterNodeNames owned) names && (null names || claim /= Nothing)
-                    then Right ()
-                    else Left (malformed "the runtime names nodes outside the retained cluster claim")
+            case validateRuntime claim report of
+                Left failure -> pure (Left failure)
+                Right nodes
+                    | hasExposure -> verifyBoundNodes nodes (ownedClusterNodeNames owned)
+                    | otherwise -> pure (Right ())
   where
     validateStored retained listed = do
         claim <- retained
         keys <- either (Left . ClusterOwnershipStore) Right listed
         expected <- either (Left . ClusterOwnershipStore) Right $ traverse (nodeRecordKey owned key) (ownedClusterNodeNames owned)
+        exposure <- either (Left . ClusterOwnershipStore) Right (clusterExposureRecordKey (ownedClusterName owned))
         let ownNode candidate = (recordKeyText key <> recordTupleSeparator) `Text.isPrefixOf` recordKeyText candidate
-        if (claim == Nothing || claim == Just (ownedClusterClaim owned)) && all (`elem` expected) (filter ownNode keys)
-            then Right claim
+            hasExposure = exposure `elem` keys
+            exactClaim = claim == Just (ownedClusterClaim owned) || (claim == Nothing && not hasExposure)
+            nodeKeys = filter (\candidate -> ownNode candidate && candidate /= exposure) keys
+        if exactClaim && all (`elem` expected) nodeKeys
+            then Right (claim, hasExposure)
             else Left (malformed "the retained cluster ownership has a different claim or node set")
+
+    validateRuntime claim report = do
+        observed <- either (Left . malformed . Text.pack) Right report
+        if capturedExit observed == ExitSuccess && null (capturedStderr observed)
+            then Right ()
+            else Left (malformed "the runtime refused the exact cluster node inventory")
+        let names = lines (capturedStdout observed)
+        if names == nub names && all (`elem` ownedClusterNodeNames owned) names && (null names || claim /= Nothing)
+            then Right names
+            else Left (malformed "the runtime names nodes outside the retained cluster claim")
+
+    verifyBoundNodes _ [] = pure (Right ())
+    verifyBoundNodes listed (node : remaining) = case nodeRecordKey owned key node of
+        Left failure -> pure (Left (ClusterOwnershipStore failure))
+        Right nodeKey -> do
+            standing <- observeNodeForRelease (ownedClusterClaim owned) cfg session nodeKey node
+            case standing of
+                Left failure -> pure (Left failure)
+                Right (OriginAbsent, _)
+                    | node `notElem` listed -> verifyBoundNodes listed remaining
+                Right (OriginPresent _, ClusterOwned _)
+                    | node `elem` listed -> verifyBoundNodes listed remaining
+                Right _ -> pure (Left (nodeNoLongerOwned node))
+
     malformed = ClusterOwnershipClause . OwnershipMalformed
 
 -- | Forward and retained release share every observation and conditional act.
@@ -1141,20 +1172,33 @@ releaseClusterNodes claim cfg session key owned = go (ownedClusterNodeNames owne
     go (node : rest) held = case nodeRecordKey owned key node of
         Left fault -> pure (Left (ClusterOwnershipStore fault))
         Right nodeKey -> do
-            observed <- observeOwnedNode cfg node
-            stored <- readRecordUnder (clusterTape session) nodeKey
-            case (observed, stored) of
-                (Left fault, _) -> pure (Left fault)
-                (_, Left fault) -> pure (Left fault)
-                (Right origin, Right record) -> case nodeReleaseStanding claim record origin of
-                    Left conflict -> pure (Left (ClusterOwnershipStanding conflict))
-                    Right (ClusterOwned identity) -> go rest ((node, nodeKey, Just identity) : held)
-                    Right (ClusterCreatedUnbound _) -> do
-                        bound <- bindOneNodeForClaim claim cfg session nodeKey owned node (nodeNoLongerOwned node)
-                        case bound of
-                            Left fault -> pure (Left fault)
-                            Right (identity, _) -> go rest ((node, nodeKey, Just identity) : held)
-                    Right _ -> go rest ((node, nodeKey, Nothing) : held)
+            standing <- observeNodeForRelease claim cfg session nodeKey node
+            case standing of
+                Left fault -> pure (Left fault)
+                Right (_, ClusterOwned identity) -> go rest ((node, nodeKey, Just identity) : held)
+                Right (_, ClusterCreatedUnbound _) -> do
+                    bound <- bindOneNodeForClaim claim cfg session nodeKey owned node (nodeNoLongerOwned node)
+                    case bound of
+                        Left fault -> pure (Left fault)
+                        Right (identity, _) -> go rest ((node, nodeKey, Just identity) : held)
+                Right _ -> go rest ((node, nodeKey, Nothing) : held)
+
+-- | Observe an exact node name and validate its retained release record without binding it.
+observeNodeForRelease ::
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    String ->
+    IO (Either ClusterOwnershipFault (Origin, ClusterStanding))
+observeNodeForRelease claim cfg session nodeKey node = do
+    observed <- observeOwnedNode cfg node
+    stored <- readRecordUnder (clusterTape session) nodeKey
+    pure $ do
+        origin <- observed
+        record <- stored
+        standing <- either (Left . ClusterOwnershipStanding) Right (nodeReleaseStanding claim record origin)
+        pure (origin, standing)
 
 -- | Unbound and orphan origins retire only after every declared node is absent.
 releaseUnboundOrigins ::

@@ -96,7 +96,9 @@ before publication, and against the pulled digest afterward. Each run passes whe
 `cabal build --dry-run all` resolves a complete build plan; the plan may list builds or downloads, because
 the consumer is a package the store has never built (see [base image](base_image.md#republishing)).
 The dated publication and that digest belong to the
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+for the amd64 tags and to the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) for the arm64 tag.
 
 ## Wrong and right
 

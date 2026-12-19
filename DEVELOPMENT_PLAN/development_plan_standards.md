@@ -58,8 +58,12 @@ phases ≤ *n* available at phase *n*, must produce the current architecture.
   reproduced-defect sprints, and no phase narrates what the repository used to do. Git holds the
   history; the plan holds the design. Design *justification* that a reader needs in order not to
   reintroduce a known-bad shape belongs in [rationale.md](rationale.md), stated in the present tense.
-- **Every phase is independently validatable** by a gate that runs with only phases ≤ *n* built, and
-  declares at most one substrate beyond the `linux-cpu` baseline (§ II).
+- **Every phase is independently validatable on one machine** by a gate that runs with only phases ≤ *n*
+  built. The gate declares at most one substrate beyond the `linux-cpu` baseline and requires at most one
+  **gate hardware** set (§ II): an Apple Silicon Mac, an x86_64 Linux machine with an NVIDIA GPU, or an
+  x86_64 Windows machine with an NVIDIA GPU. Every command the phase's `**Gate**` names, and every run an
+  open sprint's `#### Validation` requires, executes on that one machine, so a phase is never interrupted by
+  a need to switch hardware. Dated evidence already recorded keeps the machine that produced it.
 - **Phase 0 delivers the complete documentation suite.** It owns all design and operator pages, the whole
   constructive plan, contracts for future capabilities, an independent docs entry point and its controls.
   All documentation checks pass with only the governance package and its own fixtures. Run them on the actual
@@ -116,13 +120,19 @@ Rules:
   own gate. That gate still needs only its completed prefix and declared host or substrate. Keep the
   digest scoped to the inputs the gate exercises. Extra checks reported in dated full-checkout evidence
   do not become earlier-phase acceptance criteria.
-- **A phase closes on its own gate.** A phase never carries a closure obligation that needs a substrate
-  or accelerator it does not declare in `**Substrates**`. Gate hosts are not substrates (§ II): a phase
-  that needs particular gate hosts — an operating system or architecture its static gate must run on —
-  names them in its `**Gate**` field, as the host-portability acceptance phase does. Confirmation of a
-  non-baseline host or accelerator dimension is owned by the acceptance phase that runs it (§ II), which
-  lists what it confirms; the universal `linux-cpu` gate itself remains runnable through every supported
-  host realization.
+- **A phase closes on its own gate, on one machine.** A phase never carries a closure obligation that
+  needs a substrate or accelerator it does not declare in `**Substrates**`, and never one that needs a
+  second gate hardware set (§ II). Gate hosts are not substrates (§ II): a phase whose static gate must
+  run on particular gate hosts — an operating system or architecture — names them in its `**Gate**`
+  field, and every one of them is produced by the one hardware set the phase declares. Confirmation of a
+  non-baseline host or accelerator dimension is owned by the acceptance phase of that hardware (§ II),
+  which lists what it confirms; the universal `linux-cpu` gate itself remains runnable through every
+  supported host realization.
+- **Work that needs other hardware is that hardware's phase's.** A sprint whose closing run would need
+  hardware its phase does not declare closes on the validation its own machine supports. The live
+  confirmation, and any code only that hardware can build or exercise, is a sprint of the acceptance phase
+  that declares that hardware (§ II). No sprint is held open, and no phase waits, for a machine it does
+  not declare.
 - Statuses are **derived by checking the repository**, never inherited from an earlier version of the
   plan. When phase boundaries are re-cut, every status is re-verified against the code.
 - A phase's status must match its row in the [README](README.md) table, which is the sole cross-phase
@@ -206,8 +216,7 @@ DEVELOPMENT_PLAN/
 ├── phase-25-documentation-reconciliation.md
 ├── phase-26-apple-silicon-substrate.md
 ├── phase-27-nvidia-gpu-substrate.md
-├── phase-28-windows-and-wsl2-substrate.md
-└── phase-29-host-portability-acceptance.md
+└── phase-28-windows-and-wsl2-substrate.md
 ```
 
 The `phase-NN-*.md` set is **contiguous from 0 with no gaps and no duplicates**, and `NN` is the
@@ -261,7 +270,7 @@ A phase document opens with this header, then groups its sprints under one `## S
 **Status**: Done | Active | Planned
 **Depends on**: Phase A, Phase B (by name; every one strictly lower-numbered)
 **Substrates**: linux-cpu
-**Gate**: the exact command that closes this phase
+**Gate**: the exact commands that close this phase, all run on the one machine it declares (§ II)
 **Gate kind**: self-verifying | deferred
 **Gate evidence**: <ISO date> ; <gate host> ; `<command>` ; pass ; covers <digest|in-gate>
 **Evidence covers**: `path` `path` (deferred phases only)
@@ -330,8 +339,8 @@ establish. Where a gate genuinely closes in two sittings, the phase records two 
 one.
 
 An acceptance phase (§ II) covers the host-portable tree, so ordinary source change expires its claim and
-it is `Active` until its next run (§ C). That is the honest reading of a portability claim between visits
-to its hardware rather than an unfinished build.
+it is `Active` until its next run (§ C). That is the honest reading of a portability claim between runs
+on its hardware rather than an unfinished build.
 
 Each sprint is nested one level deeper:
 
@@ -393,7 +402,9 @@ contract/type, or one call-site adoption**, and stays within:
 A live confirmation is never in the same sprint as the change it confirms. A live `linux-cpu`
 confirmation — a run on a realized `linux-cpu` host or a live provider, cluster, or service run there — is a
 later sprint of the same baseline phase, whose `**Gate**` names it. A confirmation of a non-baseline
-hardware context belongs to that context's acceptance phase (§ II). A sprint whose `#### Remaining Work`
+hardware context belongs to that context's acceptance phase (§ II). A sprint's `#### Validation` runs on
+the one machine its phase declares; a validation that would need other hardware is split, so that its
+live half is a sprint of the acceptance phase declaring that hardware. A sprint whose `#### Remaining Work`
 has grown into a chronicle has exceeded the budget and must be split into further sprints, and its dated
 evidence recorded against the gate rather than narrated.
 
@@ -503,7 +514,8 @@ The plan therefore distinguishes two gates, and a phase says which one closes it
   [§ JJ](#jj-host-portable-static-gate-and-test-harness), each run as an ordinary process of the
   **outer host**. It proves the pure, typed, and lexical contracts: type boundaries, compile-fail diagnostics, codecs, source-shape guards, plan projections,
   and the documentation validator. Because § N builds every binary host-native, this gate must pass
-  host-native on **every** supported outer host realization — macOS, Linux, and Windows alike (§ JJ);
+  host-native on **every** supported outer host realization — macOS, Linux, and Windows alike (§ JJ),
+  which the three acceptance phases confirm between them, each on the one machine it declares;
 - the **`linux-cpu` substrate gate** — a gate whose gated process and its POSIX/container effects
   execute inside the realized Linux substrate. It may be launched from any supported host, but a
   native Windows or macOS process is not one of these merely because its assertions are otherwise
@@ -554,26 +566,51 @@ in one realization of that substrate or is pure-static; a phase whose gate is pu
   A non-baseline value always implies the `linux-cpu` baseline beside it. The detector's `LinuxCpu` class
   names a Linux outer host without an accelerator, which is one realization of the `linux-cpu` substrate,
   not the substrate itself.
+- **A phase's gate requires at most one gate hardware set.** Gate hardware is the closed set of machines a
+  substrate acceptance runs on. Each non-baseline substrate is carried by exactly one of them, and each
+  produces the gate hosts (§ JJ) in its row:
+
+  | Gate hardware | Machine | Substrate | Gate hosts it produces |
+  |---|---|---|---|
+  | `macos/arm` | an Apple Silicon Mac | `apple-silicon` | a native macOS gate host on arm64, and an arm64 Linux gate host through Lima or Colima |
+  | `linux/cuda` | an x86_64 Linux machine with an NVIDIA GPU | `nvidia` | an x86_64 Linux gate host |
+  | `windows/cuda` | an x86_64 Windows machine with an NVIDIA GPU | `windows` | a native Windows gate host |
+
+  A phase that declares a non-baseline substrate requires the hardware in that substrate's row. Every
+  command its `**Gate**` names, and every run its sprints' `#### Validation` records — the live matrix, the
+  terminal audits, the native base publication for its architecture (§ FF), the host static gate, and the
+  standalone documentation and structural tools — runs on that one machine. A phase that declares
+  `linux-cpu`, `none`, or `none (static)` needs no accelerator, so every gate hardware realizes its
+  universal baseline gate and any one machine may close it; its dated evidence names the machine that ran
+  it. When such a gate does need a particular host — native Linux with KVM and Incus, or an architecture
+  for a native base publication — it names the one gate hardware that carries that host in its
+  `**Gate**` (§ C), such as `linux/cuda` for x86_64 Linux. No sprint declares a non-baseline substrate other
+  than its phase's, and a baseline phase contains no sprint that declares one. Hardware is never switched
+  inside a phase: work that would need a second machine is split at the machine boundary (§ C).
 - Non-baseline hardware contexts and acceptance dimensions — Apple/Metal, NVIDIA acceleration, and
   Windows-host CUDA — are each owned by exactly one **acceptance phase**. An acceptance phase adds any
-  remaining host/provider- or accelerator-only realization and confirms both the universal `linux-cpu`
-  floor and the selected context's additional behavior on real hardware.
-- The acceptance phases are exactly four: the three hardware-context acceptance phases —
-  [Apple Silicon](phase-26-apple-silicon-substrate.md), [NVIDIA GPU](phase-27-nvidia-gpu-substrate.md), and
-  [Windows and WSL2](phase-28-windows-and-wsl2-substrate.md), each declaring one non-baseline substrate —
-  and the [host-portability acceptance phase](phase-29-host-portability-acceptance.md), which declares
-  `none (static)` and names the gate hosts it needs in its `**Gate**` (§ C). They occupy the end of the
-  narrative, Phases 26 to 29, after the
-  [documentation reconciliation phase](phase-25-documentation-reconciliation.md) (Phase 25).
+  remaining host/provider- or accelerator-only realization, including the code only its hardware can build
+  or exercise, and confirms both the universal `linux-cpu` floor and the selected context's additional
+  behavior on real hardware.
+- The acceptance phases are exactly three, one per gate hardware set:
+  [Apple Silicon](phase-26-apple-silicon-substrate.md) (`macos/arm`),
+  [NVIDIA GPU](phase-27-nvidia-gpu-substrate.md) (`linux/cuda`), and
+  [Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) (`windows/cuda`), each declaring one
+  non-baseline substrate. They occupy the end of the narrative, Phases 26 to 28, after the
+  [documentation reconciliation phase](phase-25-documentation-reconciliation.md) (Phase 25). Host
+  portability across families has no phase of its own: each acceptance phase's gate runs the host static
+  gate on the gate hosts its own machine produces (§ JJ), so the portability of the sources is the three
+  gates holding against the same covered source, never one phase's closure condition.
 - **Acceptance phases are terminal**: nothing depends on them. `checkAcceptanceTerminal` refuses a
-  dependency edge into a phase declaring a non-baseline substrate, and the host-portability acceptance
-  phase, as the highest-numbered phase, can have no dependent under § A. Lack of Apple, NVIDIA, or Windows
+  dependency edge into a phase declaring a non-baseline substrate. Lack of Apple, NVIDIA, or Windows
   hardware prevents only that realization's acceptance; it never prevents a supported host from realizing
   and validating the universal `linux-cpu` baseline through its own provider.
 - **Acceptance phases close last.** Each covers the host-portable tree (§ G), so any change to a lower
-  phase's sources re-owes their runs; they are closed once no lower phase carries open work.
+  phase's sources re-owes their runs; they are closed once no lower phase carries open work. An acceptance
+  phase's own source-editing sprints expire the other acceptance phases' runs in the same way, so recording
+  the runs after those sprints land spares a re-run (§ JJ).
 - An acceptance phase lists what it confirms, so a baseline phase closing on its static gate does not
-  silently drop live coverage.
+  silently drop live coverage, and it records every gate-host run its one machine produces (§ JJ).
 
 The host static gate checks behavior and source shape. Fourmolu and HLint are separate source checks
 (§ R). The [code-check doctrine](../documents/engineering/code_check_doctrine.md) names the
@@ -3210,6 +3247,14 @@ compile normally. Offline builds and guaranteed cache hits are not acceptance cr
 native-architecture enforcement, the source gates, the pull, the compatibility smoke, and the
 single-project and opportunistic-store policy are all this section's owning phase's.
 
+**A publication runs on the machine that carries its architecture.** Native-architecture enforcement means
+each architecture's publish runs on hardware of that architecture, and § II allows a phase's gate one
+machine. The owning phase therefore publishes and qualifies the amd64 rolling tags, on an x86_64 gate
+hardware (§ II). The arm64 rolling tag is published and qualified on a native arm64 host with an arm64
+Docker engine, which is the Apple Silicon machine, so that run is a sprint of the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md) and is never a second machine inside
+the owning phase's gate. The owning phase still owns the contract both runs execute.
+
 ### GG. Scope-Indexed Network Reachability and Blob Delivery
 
 **Owning phase**: [the composition-and-network-algebra phase](phase-21-composition-and-network-algebra.md)
@@ -3476,7 +3521,7 @@ recorded arm64 Linux gate host is a container on a Colima VM — and such a run 
 container's own family and architecture only, never for the provider or for a substrate. How a developer
 or CI comes by a gate host is otherwise outside the plan.
 
-#### The coverage matrix, and visiting hardware once
+#### The coverage matrix, and one machine per acceptance phase
 
 There are three gate-host families, and the Linux family carries an **architecture** dimension. § N builds
 every binary host-native, so an x86_64 Linux gate host and an arm64 Linux gate host compile and self-test
@@ -3484,15 +3529,15 @@ genuinely different code out of one source tree. A run on one is not evidence fo
 reason a macOS run is not evidence for Windows.
 
 Combining that with the substrate acceptances of § II, exactly **five cells** need real hardware, and no
-more:
+more. Each is owned by the acceptance phase of the one machine that fills it:
 
 | Cell | What it establishes | Owning phase |
 |---|---|---|
 | Apple Silicon / Metal | the apple-silicon substrate acceptance | [phase 26](phase-26-apple-silicon-substrate.md) |
+| `linux-cpu` on arm64 | the host static gate passing on an arm64 Linux gate host; no substrate claim | [phase 26](phase-26-apple-silicon-substrate.md) |
 | Linux / NVIDIA | the nvidia substrate acceptance | [phase 27](phase-27-nvidia-gpu-substrate.md) |
+| `linux-cpu` on x86_64 | the host static gate passing on an x86_64 Linux gate host; no substrate claim | [phase 27](phase-27-nvidia-gpu-substrate.md) |
 | Windows | the windows substrate acceptance | [phase 28](phase-28-windows-and-wsl2-substrate.md) |
-| `linux-cpu` on x86_64 | the host static gate passing on an x86_64 Linux gate host; no substrate claim | [phase 29](phase-29-host-portability-acceptance.md) |
-| `linux-cpu` on arm64 | the host static gate passing on an arm64 Linux gate host; no substrate claim | [phase 29](phase-29-host-portability-acceptance.md) |
 
 The two `linux-cpu` cells are filled by gate-host runs, not by substrate acceptances: neither needs a
 `linux-cpu` substrate gate run, and neither establishes the `linux-cpu` substrate (§ II).
@@ -3501,43 +3546,48 @@ The two `linux-cpu` cells are filled by gate-host runs, not by substrate accepta
 the table above counts only the first. Five cells need hardware; the same hardware produces **four
 gate-host runs** — Windows, macOS, x86_64 Linux, arm64 Linux — because the three gate-host families split
 Linux by architecture. The two Linux runs fill the two `linux-cpu` cells; the Windows and macOS runs fill
-no cell of their own and are produced on the Windows and Apple Silicon visits. The host-portability phase
-records all four runs. So that phase owns two *cells* in the table and four *runs* in its own document,
-and both numbers are right about different things. Anywhere else in this plan, "cell" means a row of the
-table above and nothing else; a phase that records a gate-host run calls it a gate-host run.
+no cell of their own and are produced by the Windows and Apple Silicon machines. Each acceptance phase
+records the runs its own machine produces: the Apple Silicon phase records the macOS and arm64 Linux
+runs, the NVIDIA phase records the x86_64 Linux run, and the Windows phase records the Windows run. So the
+Apple Silicon phase owns two *cells* and records two *runs*, and both numbers are right about different
+things. Anywhere else in this plan, "cell" means a row of the table above and nothing else; a phase that
+records a gate-host run calls it a gate-host run.
 
-The order in which the cells are filled carries no meaning. What matters is that every cell is filled
-against the current covered source, and that a cell nobody has filled is *named as owed* rather than
-assumed from a neighbouring one.
+No acceptance phase depends on another, so no order is required, but order saves work: a source edit by any
+acceptance phase expires every acceptance phase's recorded run (§ C), so the runs are best recorded after the
+sprints of the acceptance phases that edit covered source have landed. That is a saving, not a precondition: a
+run recorded earlier stands as evidence for the tree it measured, a later edit re-owes it, and no phase waits for
+a machine it does not declare. What matters is that every cell is filled against the current covered source, and
+that a cell nobody has filled is *named as owed* rather than assumed from a neighbouring one.
 
-**A hardware set is visited once.** One physical machine can usually fill more than one cell: an Apple
+**One machine per acceptance phase.** One physical machine can usually fill more than one cell: an Apple
 Silicon host carries the Metal substrate, a macOS gate host, and an arm64 Linux gate host, a Linux/NVIDIA
-host carries the
-nvidia substrate and an x86_64 Linux gate host, and a Windows host carries the windows substrate and a
-Windows gate host. A visit that records only the cell it was convened for leaves the machine owing a
-second visit for evidence it could have produced in the same sitting — and the cost of a visit is a human
-physically changing machines, which is the most expensive step in this plan.
+host carries the nvidia substrate and an x86_64 Linux gate host, and a Windows host carries the windows
+substrate and a Windows gate host. The cost of changing machines is a human physically changing machines,
+which is the most expensive step in this plan, so the plan pays it between phases and never inside one.
+An acceptance phase therefore records **every cell and gate-host run its own machine produces**, in its
+own gate and in its own dated evidence, and each run names the family, the architecture, and the machine.
+Three machines fill all five cells and all three gate-host families; a fourth machine is never required.
+This is a rule about *where evidence is collected*, not a weakening of any cell: each still carries its
+own dated run, its own totals, and its own covers digest.
 
-So a visit to a hardware set records **every cell that hardware can produce**, and each cell's dated
-evidence names the family, the architecture, and the machine. Three visits fill all five cells and all
-three gate-host families; a fourth machine is never required. This is a rule about *sequencing evidence
-collection*, not a weakening of any cell: each still carries its own dated run, its own totals, and its own
-covers digest.
-
-It follows that no phase may demand a *fresh machine* for a cell another phase's visit already fills, and
-that a phase whose gate names one hardware set must not quietly require a second. § C's rule that a phase
-never carries a closure obligation for hardware it does not declare is the same rule read from the phase's
-side.
+It follows that no phase's gate may demand a second machine, that a cell another phase's machine fills is
+that phase's and never this one's, and that a cell nobody has filled is owed by the phase that owns its
+machine. § C's rule that a phase never carries a closure obligation for hardware it does not declare is
+the same rule read from the phase's side.
 
 #### What a phase owes, and what it does not
 
 A phase closes when its own suites hold the five rules above and its declared gate passes on the gate host
 that ran it. It does **not** owe evidence from every family: requiring three gate hosts to close a
 baseline sprint is exactly the closure obligation § C forbids, because the hardware is not something the
-phase declares. Cross-family confirmation is owned by one terminal acceptance phase, the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md), which runs the gate on each
-supported family and lists what it confirms — so a baseline phase closing on one family's evidence does
-not silently drop the portability claim.
+phase declares, and a gate that named gate hosts from two machines would break the one-machine rule of
+§ II. Cross-family confirmation is split by machine across the three terminal acceptance phases, each of
+which runs the gate on the gate hosts its own machine produces and lists what it confirms: the
+[Apple Silicon phase](phase-26-apple-silicon-substrate.md) on macOS and arm64 Linux, the
+[NVIDIA phase](phase-27-nvidia-gpu-substrate.md) on x86_64 Linux, and the
+[Windows phase](phase-28-windows-and-wsl2-substrate.md) on Windows — so a baseline phase closing on one
+family's evidence does not silently drop the portability claim.
 
 A phase whose own suites do not hold these rules is `Active` until they do, and its `Remaining Work`
 names the assertions it owes. The
@@ -3602,11 +3652,11 @@ further command in that frame is the binary's own typed operation, lifted (§ LL
 module is as forbidden as it is anywhere else. § KK grants no other exception, including none for a
 platform limitation of the runner.
 
-**What runs today.** Interpreter text stands outside the guest bootstrap module, and each site is owed by a
-named phase rather than admitted:
-
-- `Registry.hs` by the [composition-and-network-algebra phase](phase-21-composition-and-network-algebra.md);
-- the demo's `Commands.hs` by the [worked-demo phase](phase-24-worked-demo.md).
+**What runs today.** Interpreter text stands outside the guest bootstrap module at one site, which is owed by a
+named phase rather than admitted: the demo's `Commands.hs` carries the Windows PowerShell launch, stop and
+identity-probe text (four `"-Command"` literals), and only a Windows machine can build and run its replacement.
+The [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns that removal and the
+[legacy ledger](legacy_tracking_for_deletion.md) tracks it.
 
 The [host-tools-and-substrate-detection phase](phase-3-host-tools-and-substrate-detection.md) owns the
 vocabulary and its single runner; the
@@ -3618,9 +3668,11 @@ quoter or interpreter of its own; and the set of modules that assemble a child p
 `launchBoundaries`. Interpreter-token guards exist only per module (`GuestBootstrapSpec` over the guest
 bootstrap's renderings, `ClusterBackendSpec` over the cluster backend). The repository-wide guard that
 interpreter-invocation tokens appear only in the guest bootstrap module, beside a named list of files whose
-tokens are not an invocation, is owed by Sprint 25.25 of the
-[documentation-reconciliation phase](phase-25-documentation-reconciliation.md); it can pass only once every
-site listed above is removed by its owning phase, which is why it sits in that phase.
+tokens are not an invocation and a named list of the sites the legacy ledger tracks for an acceptance phase, is
+owed by Sprint 25.25 of the
+[documentation-reconciliation phase](phase-25-documentation-reconciliation.md); it passes once every site a
+baseline phase owes is removed, which is why it sits in that phase, and a ledger-tracked entry leaves its list in
+the change that deletes its ledger row.
 `ProviderSpec` now scans both physical public and private source trees and pins the six consumers
 of the primitive crossing renderers, including their placement-aware variants. Its shared-lexer
 predicate also refuses decoded `"exec"` and `"shell"` literals outside Lift and its context, and

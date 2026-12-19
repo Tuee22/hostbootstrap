@@ -7,7 +7,7 @@
 and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` to
 qualify the journal revision admission assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` ; pass ; covers aab32f6e25e67648b317350071579ef0e1afe6cb7e04ffbc415175aa8403a6e4
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` ; pass ; covers da8ed0009844780bbfab18f5595796f595350e00af15eb13af63b48f253b88cd
 **Evidence covers**: `quality/scopes/10.yaml`
 
 > **Purpose**: Give an invocation a versioned session inside a single-writer project journal, and give a
@@ -1380,11 +1380,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 10.15: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline journal-revision-controls --test-show-details=direct` passed (1 case in 117.18 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 10 covers digest measured da8ed0009844780bbfab18f5595796f595350e00af15eb13af63b48f253b88cd after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` ; pass ; covers aab32f6e25e67648b317350071579ef0e1afe6cb7e04ffbc415175aa8403a6e4
 **Gate evidence**: 2026-10-29 ; native x86_64 Windows 11, DESKTOP-R6BTBVS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-29 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container through WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
 

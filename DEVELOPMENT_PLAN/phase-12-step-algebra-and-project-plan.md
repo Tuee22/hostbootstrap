@@ -9,7 +9,7 @@ Phase 9 (lifecycle modes and run leases), Phase 11 (prepared operations)
 and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` to
 qualify the unique project node identities assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` ; pass ; covers 85687314ea2a8c6d92a9ba98aaa7da6551653fbcd4ffe1adc7ef6def7db1c1da
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` ; pass ; covers 3b8d42302589b15b826c4a1d1b15af7db915b9b0abf7e7fe6e783c9950c429fc
 **Evidence covers**: `quality/scopes/12.yaml`
 
 > **Purpose**: Admit a project's authored nodes into one scope-, specification-, plan-, and
@@ -4393,11 +4393,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 12.45: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline node-identities-controls --test-show-details=direct` passed (1 case in 40.70 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 12 covers digest measured 3b8d42302589b15b826c4a1d1b15af7db915b9b0abf7e7fe6e783c9950c429fc after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` ; pass ; covers 85687314ea2a8c6d92a9ba98aaa7da6551653fbcd4ffe1adc7ef6def7db1c1da
 **Gate evidence**: 2026-11-01 ; x86_64 Linux, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
 
 ## Remaining Work

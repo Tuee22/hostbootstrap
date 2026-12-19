@@ -17,7 +17,8 @@ import Data.Word (Word64)
 
 -- | The primitive fields retained by one exact canonical plan snapshot.
 data CanonicalPlanSnapshot = CanonicalPlanSnapshot
-    { internalSnapshotRoot :: FilePath
+    { internalSnapshotFormatVersion :: Word64
+    , internalSnapshotRoot :: FilePath
     , internalSnapshotSpecDigest :: Text
     , internalSnapshotConfigDigest :: Text
     , internalSnapshotBytes :: ByteString
@@ -28,7 +29,7 @@ data CanonicalPlanSnapshot = CanonicalPlanSnapshot
 instance Show CanonicalPlanSnapshot where
     show snapshot =
         "CanonicalPlanSnapshot<v"
-            <> show canonicalPlanSnapshotFormatVersion
+            <> show (internalSnapshotFormatVersion snapshot)
             <> ", "
             <> Text.unpack (internalSnapshotDigest snapshot)
             <> ">"
@@ -40,8 +41,9 @@ newtype StablePlanSnapshot = StablePlanSnapshot CanonicalPlanSnapshot
 instance Show StablePlanSnapshot where
     show (StablePlanSnapshot snapshot) = show snapshot
 
-{- | The current stable wire version. Changing the schema requires a new value;
-old bytes must never be reinterpreted under a new schema.
+{- | The stable wire version for plans using the default membership rule.
+Explicit membership uses its own encoding. Each version retains its own
+interpretation of the bytes.
 -}
 canonicalPlanSnapshotFormatVersion :: Word64
 canonicalPlanSnapshotFormatVersion = 11

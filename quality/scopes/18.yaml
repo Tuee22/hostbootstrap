@@ -7,6 +7,13 @@ commands:
     argv: [cabal, test, --offline, recovery-ownership-controls, --test-show-details=direct]
 cases:
   - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.indexed project-plan foundation.explicit resource membership preserves the reverse adapter and projected members
+  - hostbootstrap-core.indexed project-plan foundation.native provider reverse binds only the provider and its contained operations
+  - hostbootstrap-core.indexed project-plan foundation.exact recovered Production project plan.an installed membership encoding continues through root and child admission
+  - hostbootstrap-core.Production migration reverse settles the exact provider share and alias
+  - hostbootstrap-core.Production re-arms a closed snapshot in its installed encoding
+  - hostbootstrap-core.ClusterBackendSpec.a recovered cluster releases only its exact bound node identities
+  - hostbootstrap-core.ResourceRecordSpec.explicit resource membership still refuses an unexpected owned record
   - hostbootstrap-core.GeneratedConfigSpec.recovery — the recorded origin is the authority.a kill in that window over foreign bytes is refused, not adopted
   - recovery-ownership-controls:the foreign-bytes assertion detects the compiled generated-config recovery mutation
 mutations:
@@ -23,6 +30,93 @@ inputs:
   - quality/recovery-ownership/hostbootstrap-recovery-ownership-proof.cabal
   - quality/recovery-ownership/test
 fragments:
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "{- | Declare that this step owns no independent durable resource record."
+    end: "-- | Replace the explicit forward-implementation revision for this step."
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "{- | Let the native provider recovery transaction settle this operation."
+    end: "{- | The reverse effects this step declares. More than one is a construction"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs
+    start: "explicitResourceMembershipFormatVersion :: Word64"
+    end: "consumeCanonicalDescents :: Word64 -> ByteString -> Either Text ByteString"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs
+    start: "decodeStepMembers :: Word64 -> ByteString -> Either Text ([(Text, Text)], ByteString)"
+    end: "takeCanonicalTaggedText :: Text -> ByteString -> Either Text (Text, ByteString)"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs
+    start: "projectPlanMatchesRecordedDigestKernel :: Text -> ProjectPlan scope specDigest planId configId cfg -> Bool"
+    end: "admitProjectPlanKernel ::"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs
+    start: "omitsOwnResourceRecord :: Step -> Bool"
+    end: "encodeProviderResourceDeclaration :: ProviderResourceDeclaration -> Builder.Builder"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs
+    start: "-- | Select a native Incus provider and its exact dependent operations at the root."
+    end: "driveAdmittedRecoveredFrames ::"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs
+    start: "readNativeProviderResource :: ProtectedSession session -> Text -> Text -> Text -> IO (Either ModeError (ByteString, (Word64, Bool)))"
+    end: "localRecoveryRootFrame :: CanonicalPlanSnapshot -> Either Text Text"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs
+    start: "data LifecycleProfile scope"
+    end: "{- | Open the fresh Production profile. It requires the exact Production mode"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs
+    start: "consumeLifecycleProfileSlot ::"
+    end: "validateLifecycleProfileEvidence ::"
+  - path: core/hostbootstrap-core/src/HostBootstrap/ProjectPlan/Construct.hs
+    start: "withProjectPlan ::"
+    end: "-- | The authenticated binding retained by an exact child-plan authority."
+  - path: core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs
+    start: "releaseRetainedClusterWithFence :: HostConfig -> RetainedClusterProjection -> Maybe PreparedGate -> Maybe Text -> IO (Either ReconcileError ())"
+    end: "{- | Record the greatest routed cleanup fence while holding the cluster ownership lock."
+  - path: core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs
+    start: "releaseRecordedExposureUnder :: HostConfig -> String -> ProtectedSession session -> RecordKey -> IO (Either ReconcileError ())"
+    end: "openRecordedRelay :: RecordedRelayPurpose -> Text -> HostConfig -> ExposureRecord -> IO (Either ReconcileError (Maybe Text))"
+  - path: core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs
+    start: "verifyRecoveredOwnedCluster ::"
+    end: "-- | Forward and retained release share every observation and conditional act."
+  - path: core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs
+    start: "releaseClusterNodes ::"
+    end: "-- | Unbound and orphan origins retire only after every declared node is absent."
+  - path: core/hostbootstrap-core/test/ClusterBackendSpec.hs
+    start: "recoveredClusterNodeReleaseCase :: IO ()"
+    end: '{- | With @elsewhere@ the declaration names the state directory as another frame'
+  - path: core/hostbootstrap-core/test/FakeCluster.hs
+    start: "armEmptyClusterNodeListing :: FilePath -> IO ()"
+    end: "armUpdateRefusal, armUpdateStderr :: FilePath -> IO ()"
+  - path: core/hostbootstrap-core/test/FakeCluster.hs
+    start: '    ["container", "ls", "--all", "--filter", label, "--format", "{{.Names}}"]'
+    end: '    ["container", "ls", "--all", "--quiet", "--no-trunc", "--filter", filterArg] ->'
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "productionSnapshotRearmCase :: TestTree"
+    end: "{- | Re-enter the public command in a process whose host-tool discovery sees"
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: '        "rearm-legacy-up" -> runRearmFixture id "up"'
+    end: '        "seed-production-migration" -> do'
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "snapshotRearmFixtureSpec :: FilePath -> (Step -> Step) -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig"
+    end: "fixtureSpec :: FilePath -> Bool -> Bool -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig"
+  - path: core/hostbootstrap-core/test/ProjectPlanSpec.hs
+    start: '        , testCase "explicit resource membership preserves the reverse adapter and projected members" $'
+    end: '        , testCase "projected stable operation keys are snapshot material" $'
+  - path: core/hostbootstrap-core/test/ProjectPlanSpec.hs
+    start: "assertRetainedMembershipEncoding :: IO ()"
+    end: "assertNativeProviderReverseEncoding :: IO ()"
+  - path: core/hostbootstrap-core/test/ProjectPlanSpec.hs
+    start: "assertNativeProviderReverseEncoding :: IO ()"
+    end: "assertRecoveryMismatch :: Text.Text -> Either PlanError () -> IO ()"
+  - path: core/hostbootstrap-core/test/ResourceRecordSpec.hs
+    start: '        , testCase "explicit resource membership still refuses an unexpected owned record" $ do'
+    end: '        , testCase "the preserved daemon''s own record is not a member of the stored set" $ do'
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "nativeProductionProviderGroupCase :: TestTree"
+    end: "driveNativeProductionMigrationResources, driveNativeProductionMigrationRootReverse :: IO ()"
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: '    | nativeProviderCompanionsFixture root ='
+    end: '    | "root-only" `isInfixOf` root = [declaresProviderProbe backend provider]'
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "nativeProviderCompanionsFixture :: FilePath -> Bool"
+    end: "recoveredFixtureSuccessorSpec :: FilePath -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig"
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: '                let generation'
+    end: '        when (registryFixture root) $'
   - path: core/hostbootstrap-core/src/HostBootstrap/Harness/GeneratedConfig.hs
     start: "{- | What recovery restored for an abandoned run's generated config.  Recovery"
     end: "-- | The one refusal for a record under this owner's key that is not this owner's."

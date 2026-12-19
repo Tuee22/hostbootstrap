@@ -23,6 +23,7 @@ module HostBootstrap.Cluster.Budget.Internal (
     withProviderKeyForBackend,
     ProviderWallReservation (..),
     ProviderWallAuthority (..),
+    WslGlobalWallLease (..),
     PreparedStorageWallCall (..),
     StorageWallObservation (..),
     StorageWallSettlementPermit,
@@ -30,7 +31,9 @@ module HostBootstrap.Cluster.Budget.Internal (
     withStorageWallSettlementPermit,
     samePreparedStorageWallCall,
     PreparedProviderWallCall (..),
+    preparedProviderWallBudget,
     samePreparedProviderWallCall,
+    validatePreparedProviderWallGate,
     WallAcquireObservation (..),
     SettledWallObservation (..),
     ProviderWallSettlementPermit,
@@ -122,6 +125,12 @@ data ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence
 
 type role ProviderWallAuthority nominal nominal nominal nominal nominal nominal
 
+-- | The WSL wall's own epoch and the separate journal fence authorizing its use.
+data WslGlobalWallLease scope planId wallSpecId wallEpoch fence
+    = WslGlobalWallLease Word64 Word64
+
+type role WslGlobalWallLease nominal nominal nominal nominal nominal
+
 -- | The exact storage invocation and its journal reservation.
 data PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence
     = PreparedStorageWallCall
@@ -202,6 +211,7 @@ data PreparedProviderWallCall scope planId budgetId provider capabilityId wallSp
     = PreparedProviderWallCall
         (ProviderKey provider)
         [String]
+        Cordon.ResourceBudget
         Text.Text
         Text.Text
         Text.Text
@@ -211,15 +221,21 @@ data PreparedProviderWallCall scope planId budgetId provider capabilityId wallSp
 
 type role PreparedProviderWallCall nominal nominal nominal nominal nominal nominal nominal nominal
 
+preparedProviderWallBudget ::
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
+    Cordon.ResourceBudget
+preparedProviderWallBudget (PreparedProviderWallCall _ _ budget _ _ _ _ _ _) = budget
+
 samePreparedProviderWallCall ::
     PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Bool
 samePreparedProviderWallCall
-    (PreparedProviderWallCall leftProvider leftArgs leftPlan leftOperation leftSession leftFence leftAttempt leftVersion)
-    (PreparedProviderWallCall rightProvider rightArgs rightPlan rightOperation rightSession rightFence rightAttempt rightVersion) =
+    (PreparedProviderWallCall leftProvider leftArgs leftBudget leftPlan leftOperation leftSession leftFence leftAttempt leftVersion)
+    (PreparedProviderWallCall rightProvider rightArgs rightBudget rightPlan rightOperation rightSession rightFence rightAttempt rightVersion) =
         providerBackend leftProvider == providerBackend rightProvider
             && leftArgs == rightArgs
+            && leftBudget == rightBudget
             && leftPlan == rightPlan
             && leftOperation == rightOperation
             && leftSession == rightSession
@@ -356,28 +372,18 @@ withProviderWallSettlementPermitFromObservation ::
       result
     ) ->
     Either ReconcileError result
-withProviderWallSettlementPermitFromObservation prepared gate operation preconditions observation consume
-    | not (gateMatchesPreparedCall gate prepared) =
-        Left
-            ( Conflict
-                ( ConflictDetail
-                    (preparedGateOperation gate)
-                    "the reservation lineage retained by the exact prepared provider call"
-                    "a different plan, operation, session, fence, attempt, or journal version"
-                    "use the backend result produced for this journal-prepared call"
-                )
-            )
-    | otherwise =
-        case observation of
-            WallApplied epoch | epoch > 0 -> successful (SettledApplied epoch)
-            WallAlreadyExact epoch | epoch > 0 -> successful (SettledAlreadyExact epoch)
-            WallMigrated epoch receipt | epoch > 0 -> successful (SettledMigrated epoch receipt)
-            WallRefused _ -> nonOwning "conflict"
-            WallAcquireFailed _ -> nonOwning "failure"
-            WallAcquireUncertain _ -> nonOwning "uncertain"
-            WallApplied _ -> nonOwning "invalid epoch"
-            WallAlreadyExact _ -> nonOwning "invalid epoch"
-            WallMigrated _ _ -> nonOwning "invalid epoch"
+withProviderWallSettlementPermitFromObservation prepared gate operation preconditions observation consume = do
+    validatePreparedProviderWallGate gate prepared
+    case observation of
+        WallApplied epoch | epoch > 0 -> successful (SettledApplied epoch)
+        WallAlreadyExact epoch | epoch > 0 -> successful (SettledAlreadyExact epoch)
+        WallMigrated epoch receipt | epoch > 0 -> successful (SettledMigrated epoch receipt)
+        WallRefused _ -> nonOwning "conflict"
+        WallAcquireFailed _ -> nonOwning "failure"
+        WallAcquireUncertain _ -> nonOwning "uncertain"
+        WallApplied _ -> nonOwning "invalid epoch"
+        WallAlreadyExact _ -> nonOwning "invalid epoch"
+        WallMigrated _ _ -> nonOwning "invalid epoch"
   where
     successful settled =
         Right
@@ -394,14 +400,14 @@ withProviderWallSettlementPermitFromObservation prepared gate operation precondi
                 )
             )
 
-gateMatchesPreparedCall ::
+validatePreparedProviderWallGate ::
     PreparedGate ->
     PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
-    Bool
-gateMatchesPreparedCall
+    Either ReconcileError ()
+validatePreparedProviderWallGate
     gate
-    (PreparedProviderWallCall _provider _args plan operation session fenceValue attemptValue journalVersion) =
-        preparedGatePlan gate == plan
+    (PreparedProviderWallCall _provider _args _budget plan operation session fenceValue attemptValue journalVersion)
+        | preparedGatePlan gate == plan
             && preparedGateOperation gate == operation
             && preparedGateSession gate == session
             && preparedGateFence gate == fenceValue
@@ -410,7 +416,18 @@ gateMatchesPreparedCall
             && not (Text.null session)
             && fenceValue > 0
             && attemptValue > 0
-            && journalVersion > 0
+            && journalVersion > 0 =
+            Right ()
+        | otherwise =
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        (preparedGateOperation gate)
+                        "the reservation lineage retained by the exact prepared provider call"
+                        "a different plan, operation, session, fence, attempt, or journal version"
+                        "use the backend result produced for this journal-prepared call"
+                    )
+                )
 
 withProviderWallSettlementPermit ::
     ProviderWallSettlementPermit

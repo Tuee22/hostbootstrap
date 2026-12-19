@@ -56,6 +56,8 @@ module HostBootstrap.Lifecycle.Plan (
     withRecoveredProjectPlanKernel,
     withProspectiveProjectPlanKernel,
     withCompletedMigrationProjectPlanKernel,
+    projectPlanMatchesRecordedDigestKernel,
+    matchRecordedPlanEncoding,
     forwardKernel,
     plannedStepStepKernel,
     plannedStepLabelKernel,
@@ -176,6 +178,7 @@ import Data.List (find)
 import qualified Data.List as List
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -275,6 +278,7 @@ import HostBootstrap.Step (
     frameDescents,
     frameId,
     frameLabel,
+    initialStepReverseAdapterRevision,
     mkStepPlan,
     operationKeyText,
     providerResourceDeclarationTargetsChild,
@@ -288,6 +292,7 @@ import HostBootstrap.Step (
     stepEffectPreflight,
     stepEmptyChildFrames,
     stepFrame,
+    stepHasOwnResourceRecord,
     stepIdentity,
     stepImplementationRevision,
     stepImplementationRevisionNumber,
@@ -305,6 +310,7 @@ import HostBootstrap.Step (
     stepReverses,
     stepServiceActivationDeclarations,
     stepShareProbeDescriptions,
+    stepUsesNativeProviderReverse,
  )
 import System.FilePath (isAbsolute)
 import qualified System.FilePath.Posix as Posix
@@ -757,7 +763,8 @@ admitPersistedCanonicalPlanSnapshotKernel specDigest planDigest maybeConfig mayb
     require (planDigest == expectedDigest) "the canonical plan digest does not match its bytes"
     Right
         CanonicalPlanSnapshot
-            { internalSnapshotRoot = root
+            { internalSnapshotFormatVersion = formatVersion
+            , internalSnapshotRoot = root
             , internalSnapshotSpecDigest = specDigest
             , internalSnapshotConfigDigest = configDigest
             , internalSnapshotBytes = bytes
@@ -769,9 +776,9 @@ admitPersistedCanonicalPlanSnapshotKernel specDigest planDigest maybeConfig mayb
         | otherwise = Left failure
 
 {- | Decode the exact durable resource key space from a structurally admitted
-snapshot.  A reverse-managed step contributes its own operation and every
-projected relation contributes a member in the declaring frame.  The decoder
-uses the snapshot's versioned grammar rather than caller-supplied lists.
+snapshot. A reverse-managed step contributes its own operation unless the
+snapshot declares otherwise. Every projected relation contributes a member
+in the declaring frame. The decoder uses the snapshot's versioned grammar.
 -}
 canonicalPlanResourceMembersKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text)]
 canonicalPlanResourceMembersKernel snapshot = do
@@ -950,12 +957,31 @@ takeCanonicalLiftLayer placement raw = do
 
 supportedSnapshotVersion :: Word64 -> Bool
 supportedSnapshotVersion version =
-    version == canonicalPlanSnapshotFormatVersion || version == historicalLinearSnapshotFormatVersion
+    version == historicalLinearSnapshotFormatVersion || version `elem` authoredSnapshotFormatVersions
+
+authoredSnapshotFormatVersions :: [Word64]
+authoredSnapshotFormatVersions =
+    [canonicalPlanSnapshotFormatVersion, explicitResourceMembershipFormatVersion, nativeProviderReverseFormatVersion]
+
+explicitResourceMembershipFormatVersion :: Word64
+explicitResourceMembershipFormatVersion = 12
+
+nativeProviderReverseFormatVersion :: Word64
+nativeProviderReverseFormatVersion = 13
 
 historicalLinearSnapshotFormatVersion :: Word64
 historicalLinearSnapshotFormatVersion = 10
 
--- | Version 11 descents are records naming the destination frame; version 10's are bare lift contexts.
+takeCanonicalStepHeader :: Word64 -> ByteString -> Either Text ByteString
+takeCanonicalStepHeader version =
+    consumeCanonicalRecordHeader "step" (if version >= explicitResourceMembershipFormatVersion then 21 else 20)
+
+takeCanonicalOwnResourceOmission :: Word64 -> ByteString -> Either Text (Bool, ByteString)
+takeCanonicalOwnResourceOmission version input
+    | version >= explicitResourceMembershipFormatVersion = takeCanonicalTaggedBool "omits-own-resource-record" input
+    | otherwise = Right (False, input)
+
+-- | Versions 11 and later name the destination frame. Version 10 retains bare lifts.
 consumeCanonicalDescents :: Word64 -> ByteString -> Either Text ByteString
 consumeCanonicalDescents version input
     | version == historicalLinearSnapshotFormatVersion = consumeCanonicalList "descents" consumeCanonicalLiftContext input
@@ -1014,7 +1040,7 @@ decodeRecoveryRows snapshot = do
 
 decodeRecoveryFrame :: Word64 -> ByteString -> Either Text ([RecoveryRow], ByteString)
 decodeRecoveryFrame version input = do
-    remainder0 <- consumeCanonicalRecordHeader "step" 20 input
+    remainder0 <- takeCanonicalStepHeader version input
     (_ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     remainder2 <- consumeCanonicalTag "identity" remainder1 >>= consumeCanonicalStepIdentity
     remainder3 <- consumeCanonicalTag "implementation" remainder2 >>= consumeCanonicalImplementation
@@ -1033,34 +1059,41 @@ decodeRecoveryFrame version input = do
     remainder8 <- consumeCanonicalList "dependencies" consumeCanonicalDependencyIdentity remainder7
     remainder9 <- consumeCanonicalTag "reverse-policy" remainder8 >>= consumeCanonicalReversePolicy
     remainder10 <- consumeCanonicalTag "reverse-adapter" remainder9
-    ((kind, revision), remainder11) <- takeCanonicalRecoveryAdapter remainder10
+    ((kind, revision), remainder11) <- takeCanonicalRecoveryAdapter version operation remainder10
+    (_, remainder12) <- takeCanonicalOwnResourceOmission version remainder11
     (destinations, trailing) <-
         if version == historicalLinearSnapshotFormatVersion
-            then takeCanonicalList "descents" (fmap (\(wire, rest) -> ((Nothing, wire), rest)) . takeLiftWire) remainder11
-            else fmap (\(descents, rest) -> (map (\(child, wire) -> (Just child, wire)) descents, rest)) (takeCanonicalDescents remainder11)
+            then takeCanonicalList "descents" (fmap (\(wire, rest) -> ((Nothing, wire), rest)) . takeLiftWire) remainder12
+            else fmap (\(descents, rest) -> (map (\(child, wire) -> (Just child, wire)) descents, rest)) (takeCanonicalDescents remainder12)
     let current = RecoveryRow frame (operation : projected) kind revision destinations providerDescription clusterObject
         children = maybe [] (\child -> [RecoveryRow child [] "preserve" 0 [] Nothing Nothing]) emptyChild
     Right (current : children, trailing)
 
-takeCanonicalRecoveryAdapter :: ByteString -> Either Text ((Text, Word64), ByteString)
-takeCanonicalRecoveryAdapter input = do
+takeCanonicalRecoveryAdapter :: Word64 -> Text -> ByteString -> Either Text ((Text, Word64), ByteString)
+takeCanonicalRecoveryAdapter version operation input = do
     (kind, remainder0) <- takeCanonicalText "reverse adapter" input
     (fieldCount, remainder1) <- takeCanonicalWord "reverse adapter field count" remainder0
     requireCanonical (fieldCount == 2) "the canonical reverse adapter field count is malformed"
     remainder2 <- consumeCanonicalTag "implementation" remainder1
     remainder3 <- case kind of
         "preserve" -> consumeCanonicalAbsent "reverse adapter implementation" remainder2
-        "core-managed" -> consumeCanonicalPresent "reverse adapter implementation" consumeCanonicalImplementation remainder2
-        "project-managed" -> consumeCanonicalPresent "reverse adapter implementation" consumeCanonicalImplementation remainder2
-        "step-declared" -> consumeCanonicalPresent "reverse adapter implementation" consumeCanonicalImplementation remainder2
+        "core-managed" -> consumeImplementation remainder2
+        "project-managed" -> consumeImplementation remainder2
+        "step-declared" -> consumeImplementation remainder2
+        "native-provider"
+            | version == nativeProviderReverseFormatVersion
+            , operation `elem` ["core:deploy-vm", "core:copy-source"] ->
+                consumeImplementation remainder2
         _ -> Left "the canonical reverse adapter is malformed"
     (revision, trailing) <- consumeCanonicalTaggedWord "revision" remainder3
-    requireCanonical (revision > 0) "the canonical reverse adapter revision is malformed"
+    requireCanonical (revision > 0 && (kind /= "native-provider" || revision == 1)) "the canonical reverse adapter revision is malformed"
     Right ((kind, revision), trailing)
+  where
+    consumeImplementation = consumeCanonicalPresent "reverse adapter implementation" consumeCanonicalImplementation
 
 decodeStepMembers :: Word64 -> ByteString -> Either Text ([(Text, Text)], ByteString)
 decodeStepMembers formatVersion input = do
-    remainder0 <- consumeCanonicalRecordHeader "step" 20 input
+    remainder0 <- takeCanonicalStepHeader formatVersion input
     (_ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     remainder2 <- consumeCanonicalTag "identity" remainder1 >>= consumeCanonicalStepIdentity
     remainder3 <- consumeCanonicalTag "implementation" remainder2 >>= consumeCanonicalImplementation
@@ -1077,9 +1110,10 @@ decodeStepMembers formatVersion input = do
     remainder9 <- consumeCanonicalTag "reverse-policy" remainder8
     (reverseKind, remainder10) <- takeCanonicalText "reverse policy" remainder9
     remainder11 <- consumeCanonicalEmptyText "reverse policy" remainder10
-    remainder12 <- consumeCanonicalTag "reverse-adapter" remainder11 >>= consumeCanonicalReverseAdapter
-    trailing <- consumeCanonicalDescents formatVersion remainder12
-    let own = [(frame, operation) | reverseKind /= "preserve"]
+    remainder12 <- consumeCanonicalTag "reverse-adapter" remainder11 >>= consumeCanonicalReverseAdapter formatVersion operation
+    (omitsOwnRecord, remainder13) <- takeCanonicalOwnResourceOmission formatVersion remainder12
+    trailing <- consumeCanonicalDescents formatVersion remainder13
+    let own = [(frame, operation) | reverseKind /= "preserve" && not omitsOwnRecord]
     Right (own <> map (\operationKey -> (frame, operationKey)) projected, trailing)
 
 takeCanonicalTaggedText :: Text -> ByteString -> Either Text (Text, ByteString)
@@ -1287,12 +1321,12 @@ semantic graph evidence from durable data.
 -}
 consumeCanonicalStep :: Word64 -> ByteString -> Either Text ByteString
 consumeCanonicalStep formatVersion input = do
-    remainder0 <- consumeCanonicalRecordHeader "step" 20 input
+    remainder0 <- takeCanonicalStepHeader formatVersion input
     (ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     requireCanonical (ordinal > 0) "the canonical step ordinal is malformed"
     remainder2 <- consumeCanonicalTag "identity" remainder1 >>= consumeCanonicalStepIdentity
     remainder3 <- consumeCanonicalTag "implementation" remainder2 >>= consumeCanonicalImplementation
-    remainder4 <- consumeCanonicalTaggedText "operation" remainder3
+    (operation, remainder4) <- takeCanonicalTaggedText "operation" remainder3
     remainder5 <- consumeCanonicalTextList "projected-operations" remainder4
     remainder5a <- consumeCanonicalProviderResources remainder5
     remainder5p <- consumeCanonicalProviderProbes remainder5a
@@ -1307,8 +1341,9 @@ consumeCanonicalStep formatVersion input = do
             consumeCanonicalDependencyIdentity
             remainder7
     remainder9 <- consumeCanonicalTag "reverse-policy" remainder8 >>= consumeCanonicalReversePolicy
-    remainder10 <- consumeCanonicalTag "reverse-adapter" remainder9 >>= consumeCanonicalReverseAdapter
-    consumeCanonicalDescents formatVersion remainder10
+    remainder10 <- consumeCanonicalTag "reverse-adapter" remainder9 >>= consumeCanonicalReverseAdapter formatVersion operation
+    (_, remainder11) <- takeCanonicalOwnResourceOmission formatVersion remainder10
+    consumeCanonicalDescents formatVersion remainder11
 
 consumeCanonicalStepIdentity :: ByteString -> Either Text ByteString
 consumeCanonicalStepIdentity input = do
@@ -1377,26 +1412,8 @@ consumeCanonicalReversePolicy input = do
   where
     emptyValue = consumeCanonicalEmptyText "reverse policy"
 
-consumeCanonicalReverseAdapter :: ByteString -> Either Text ByteString
-consumeCanonicalReverseAdapter input = do
-    (kind, remainder0) <- takeCanonicalText "reverse adapter" input
-    (fieldCount, remainder1) <- takeCanonicalWord "reverse adapter field count" remainder0
-    requireCanonical
-        (fieldCount == 2)
-        "the canonical reverse adapter field count is malformed"
-    remainder2 <- consumeCanonicalTag "implementation" remainder1
-    remainder3 <- case kind of
-        "preserve" -> consumeCanonicalAbsent "reverse adapter implementation" remainder2
-        "core-managed" -> consumePresentImplementation remainder2
-        "project-managed" -> consumePresentImplementation remainder2
-        "step-declared" -> consumePresentImplementation remainder2
-        _ -> Left "the canonical reverse adapter is malformed"
-    consumeCanonicalPositiveTaggedWord "revision" remainder3
-  where
-    consumePresentImplementation =
-        consumeCanonicalPresent
-            "reverse adapter implementation"
-            consumeCanonicalImplementation
+consumeCanonicalReverseAdapter :: Word64 -> Text -> ByteString -> Either Text ByteString
+consumeCanonicalReverseAdapter version operation = fmap snd . takeCanonicalRecoveryAdapter version operation
 
 consumeCanonicalLiftContext :: ByteString -> Either Text ByteString
 consumeCanonicalLiftContext = consumeCanonicalList "lift-layers" consumeCanonicalLiftLayer
@@ -1689,8 +1706,9 @@ withCompletedMigrationProjectPlanKernel ::
     (forall planId. ProjectPlan scope specDigest planId configId cfg -> PlanDigestBinding scope specDigest planDigest planId -> result) ->
     Either PlanError result
 withCompletedMigrationProjectPlanKernel profileName profileEpoch projectName storeIdentity expectedPlan expectedConfig expectedBytes config drafts use = do
-    admitted <- admitProjectPlanAtRootKernel profileName profileEpoch projectName storeIdentity (internalDraftRoot (NonEmpty.head drafts)) config drafts
-    let snapshot = projectPlanCanonicalSnapshotKernel admitted
+    candidate <- admitProjectPlanAtRootKernel profileName profileEpoch projectName storeIdentity (internalDraftRoot (NonEmpty.head drafts)) config drafts
+    let admitted = matchRecordedPlanEncoding expectedPlan candidate
+        snapshot = projectPlanCanonicalSnapshotKernel admitted
     requireEvidence "plan digest" expectedPlan (canonicalPlanSnapshotDigest snapshot)
     requireEvidence "configuration digest" expectedConfig (canonicalPlanSnapshotConfigDigest snapshot)
     if canonicalPlanSnapshotBytes snapshot /= expectedBytes
@@ -1717,7 +1735,7 @@ withProjectedProjectPlanKernel parent descriptor config plan use
     | not (canonicalProjectedRootKernel descriptor) =
         Left (PlanProjectedRootInvalid descriptor)
     | otherwise = do
-        admitted <-
+        candidate <-
             admitProjectPlanAtRootKernel
                 (projectPlanProfileNameKernel parent)
                 (projectPlanProfileEpochKernel parent)
@@ -1726,7 +1744,8 @@ withProjectedProjectPlanKernel parent descriptor config plan use
                 descriptor
                 config
                 (planDraftsAtRoot descriptor config plan)
-        let snapshot = projectPlanIndexedSnapshotKernel admitted
+        let admitted = withProjectPlanSnapshotFormat (internalSnapshotFormatVersion (projectPlanCanonicalSnapshotKernel parent)) candidate
+            snapshot = projectPlanIndexedSnapshotKernel admitted
             digest = projectPlanDigestKernel admitted
         Right (use admitted (mintPlanDigestBindingKernel snapshot digest))
 
@@ -1763,7 +1782,7 @@ withChildProjectPlanKernel ::
     ) ->
     Either PlanError a
 withChildProjectPlanKernel profileName profileEpoch projectName storeIdentity signedPlanDigest config drafts use = do
-    admitted <-
+    candidate <-
         admitProjectPlanAtRootKernel
             profileName
             profileEpoch
@@ -1772,7 +1791,8 @@ withChildProjectPlanKernel profileName profileEpoch projectName storeIdentity si
             (internalDraftRoot (NonEmpty.head drafts))
             config
             drafts
-    let observedPlanDigest = projectPlanDigestKernel admitted
+    let admitted = matchRecordedPlanEncoding signedPlanDigest candidate
+        observedPlanDigest = projectPlanDigestKernel admitted
     if observedPlanDigest /= signedPlanDigest
         then
             Left
@@ -1804,12 +1824,13 @@ withRecoveredProjectPlanKernel ::
     Word64 ->
     Text ->
     Text ->
+    Text ->
     CanonicalProjectRoot scope rootId ->
     ValidatedConfig scope specDigest configId (cfg scope) ->
     NonEmpty (PlanDraft scope specDigest (cfg scope)) ->
     (ProjectPlan scope specDigest planId configId cfg -> a) ->
     Either PlanError a
-withRecoveredProjectPlanKernel profileName profileEpoch projectName storeIdentity root config drafts use = do
+withRecoveredProjectPlanKernel profileName profileEpoch projectName storeIdentity retainedPlanDigest root config drafts use = do
     admitted <-
         admitProjectPlanKernel
             profileName
@@ -1819,7 +1840,30 @@ withRecoveredProjectPlanKernel profileName profileEpoch projectName storeIdentit
             root
             config
             drafts
-    Right (use admitted)
+    Right (use (matchRecordedPlanEncoding retainedPlanDigest admitted))
+
+projectPlanMatchesRecordedDigestKernel :: Text -> ProjectPlan scope specDigest planId configId cfg -> Bool
+projectPlanMatchesRecordedDigestKernel expected plan =
+    projectPlanDigestKernel (matchRecordedPlanEncoding expected plan) == expected
+
+{- | Select another encoding only when it reproduces the exact recorded or
+signed digest. The admitted configuration, steps, and reverse work stay the
+same. Each caller still verifies its own protected or authenticated evidence.
+-}
+matchRecordedPlanEncoding :: Text -> ProjectPlan scope specDigest planId configId cfg -> ProjectPlan scope specDigest planId configId cfg
+matchRecordedPlanEncoding expected candidate
+    | projectPlanDigestKernel candidate == expected = candidate
+    | otherwise = fromMaybe candidate (find ((== expected) . projectPlanDigestKernel) alternatives)
+  where
+    current = internalSnapshotFormatVersion (projectPlanCanonicalSnapshotKernel candidate)
+    alternatives = [withProjectPlanSnapshotFormat version candidate | version <- authoredSnapshotFormatVersions, version /= current]
+
+withProjectPlanSnapshotFormat :: Word64 -> ProjectPlan scope specDigest planId configId cfg -> ProjectPlan scope specDigest planId configId cfg
+withProjectPlanSnapshotFormat version candidate@(ProjectPlan profile epoch project store root config plan topology (IndexedPlanSnapshot snapshot))
+    | internalSnapshotFormatVersion snapshot == version = candidate
+    | otherwise =
+        let encoded = canonicalPlanSnapshotAtVersion version root (canonicalPlanSnapshotSpecDigest snapshot) (canonicalPlanSnapshotConfigDigest snapshot) plan
+         in ProjectPlan profile epoch project store root config plan topology (IndexedPlanSnapshot encoded)
 
 admitProjectPlanKernel ::
     Text ->
@@ -3153,7 +3197,7 @@ renderSnapshotKernel (ProjectPlan _ _ _ _ _ _ _ _ (IndexedPlanSnapshot snapshot)
     StablePlanSnapshot snapshot
 
 stablePlanSnapshotFormatVersionKernel :: StablePlanSnapshot -> Word64
-stablePlanSnapshotFormatVersionKernel _ = canonicalPlanSnapshotFormatVersion
+stablePlanSnapshotFormatVersionKernel (StablePlanSnapshot snapshot) = internalSnapshotFormatVersion snapshot
 
 stablePlanSnapshotRootKernel :: StablePlanSnapshot -> FilePath
 stablePlanSnapshotRootKernel (StablePlanSnapshot snapshot) =
@@ -3289,6 +3333,7 @@ data ReverseAdapterId
     | CoreManagedReverseAdapter StepImplementationId StepReverseAdapterRevision
     | ProjectManagedReverseAdapter StepImplementationId StepReverseAdapterRevision
     | DeclaredReverseAdapter StepImplementationId StepReverseAdapterRevision
+    | NativeProviderReverseAdapter StepImplementationId
     deriving (Eq)
 
 stepImplementationId :: Step -> StepImplementationId
@@ -3321,30 +3366,45 @@ the exact canonical bytes.
 -}
 canonicalPlanSnapshot :: FilePath -> Text -> Text -> StepPlan -> CanonicalPlanSnapshot
 canonicalPlanSnapshot root specDigest configDigest plan =
+    canonicalPlanSnapshotAtVersion formatVersion root specDigest configDigest plan
+  where
+    formatVersion
+        | any stepUsesNativeProviderReverse (stepPlanSteps plan) = nativeProviderReverseFormatVersion
+        | any omitsOwnResourceRecord (stepPlanSteps plan) = explicitResourceMembershipFormatVersion
+        | otherwise = canonicalPlanSnapshotFormatVersion
+
+canonicalPlanSnapshotAtVersion :: Word64 -> FilePath -> Text -> Text -> StepPlan -> CanonicalPlanSnapshot
+canonicalPlanSnapshotAtVersion formatVersion root specDigest configDigest plan =
     CanonicalPlanSnapshot
-        { internalSnapshotRoot = root
+        { internalSnapshotFormatVersion = formatVersion
+        , internalSnapshotRoot = root
         , internalSnapshotSpecDigest = specDigest
         , internalSnapshotConfigDigest = configDigest
         , internalSnapshotBytes = bytes
         , internalSnapshotDigest = specDigest <> ":" <> sha256Hex bytes
         }
   where
+    steps = NonEmpty.toList (stepPlanSteps plan)
     bytes =
         LazyByteString.toStrict
             ( Builder.toLazyByteString
                 ( Builder.byteString canonicalPlanMagic
-                    <> Builder.word64BE canonicalPlanSnapshotFormatVersion
+                    <> Builder.word64BE formatVersion
                     <> taggedBuilder "root" (encodeCanonicalRoot root)
                     <> taggedText "spec-digest" specDigest
                     <> taggedText "config-digest" configDigest
-                    <> taggedList "steps" (encodeStep (NonEmpty.toList (stepPlanSteps plan)) plan) (NonEmpty.toList (stepPlanSteps plan))
+                    <> taggedList "steps" (encodeStep formatVersion steps plan) steps
                 )
             )
 
-encodeStep :: [Step] -> StepPlan -> Step -> Builder.Builder
-encodeStep allSteps plan step =
-    taggedRecord
-        "step"
+omitsOwnResourceRecord :: Step -> Bool
+omitsOwnResourceRecord step = stepReversePolicy step /= PreserveOnReverse && not (stepHasOwnResourceRecord step)
+
+encodeStep :: Word64 -> [Step] -> StepPlan -> Step -> Builder.Builder
+encodeStep formatVersion allSteps plan step =
+    taggedRecord "step" (fields <> membership <> [descent])
+  where
+    fields =
         [ taggedWord "ordinal" ordinal
         , taggedBuilder "identity" (encodeStepIdentity step)
         , taggedBuilder "implementation" (encodeImplementationId (stepImplementationId step))
@@ -3382,10 +3442,14 @@ encodeStep allSteps plan step =
             (encodeDependency allSteps)
             (stepDependencies plan step)
         , taggedBuilder "reverse-policy" (encodeReversePolicy (stepReversePolicy step))
-        , taggedBuilder "reverse-adapter" (encodeReverseAdapterId (reverseAdapterId step))
-        , taggedList "descents" (\(child, route) -> encodeDescent (Text.pack child) route) (stepPlanDescentTargets plan step)
+        , taggedBuilder "reverse-adapter" (encodeReverseAdapterId adapter)
         ]
-  where
+    membership =
+        [taggedBool "omits-own-resource-record" (omitsOwnResourceRecord step) | formatVersion >= explicitResourceMembershipFormatVersion]
+    adapter
+        | formatVersion == nativeProviderReverseFormatVersion && stepUsesNativeProviderReverse step = NativeProviderReverseAdapter (stepImplementationId step)
+        | otherwise = reverseAdapterId step
+    descent = taggedList "descents" (\(child, route) -> encodeDescent (Text.pack child) route) (stepPlanDescentTargets plan step)
     ordinal =
         fromIntegral
             ( length
@@ -3540,6 +3604,8 @@ encodeReverseAdapterId adapter =
             encodeVersionedReverseAdapter "project-managed" (Just implementation) revision
         DeclaredReverseAdapter implementation revision ->
             encodeVersionedReverseAdapter "step-declared" (Just implementation) revision
+        NativeProviderReverseAdapter implementation ->
+            encodeVersionedReverseAdapter "native-provider" (Just implementation) initialStepReverseAdapterRevision
 
 encodeVersionedReverseAdapter ::
     Text ->

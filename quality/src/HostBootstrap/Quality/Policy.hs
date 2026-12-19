@@ -52,6 +52,7 @@ data Rule
     | DoneSprintWork
     | DonePhaseWork
     | SubstrateBudget
+    | GateHardware
     | LegacyLedger
     | ContractOwner
     | NumberedCitation
@@ -95,6 +96,7 @@ ruleId rule = case rule of
     DoneSprintWork -> "plan.done-sprint-work"
     DonePhaseWork -> "plan.done-phase-work"
     SubstrateBudget -> "plan.substrate-budget"
+    GateHardware -> "plan.gate-hardware"
     LegacyLedger -> "plan.legacy-ledger"
     ContractOwner -> "plan.contract-owner"
     NumberedCitation -> "docs.numbered-citation"

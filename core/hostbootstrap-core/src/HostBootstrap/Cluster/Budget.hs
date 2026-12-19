@@ -128,6 +128,7 @@ import HostBootstrap.Cluster.Budget.Internal (
     StorageWallSettlementPermit,
     WallAcquireObservation (..),
     Wsl2Provider,
+    WslGlobalWallLease (..),
     providerBackend,
     samePreparedProviderWallCall,
     samePreparedStorageWallCall,
@@ -1077,13 +1078,14 @@ prepareProviderWallCall ::
         (PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 prepareProviderWallCall
     name
-    wall@(ProviderWallSpec providerKey _)
+    wall@(ProviderWallSpec providerKey budget)
     (ProviderWallReservation plan operation session fenceValue attemptValue journalVersion) = do
         args <- providerWallArgs name wall
         pure
             ( PreparedProviderWallCall
                 providerKey
                 args
+                budget
                 plan
                 operation
                 session
@@ -1162,7 +1164,7 @@ preparePlanOwnedProviderWallCall
 providerWallCallArgs ::
     PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     [String]
-providerWallCallArgs (PreparedProviderWallCall _ args _ _ _ _ _ _) = args
+providerWallCallArgs (PreparedProviderWallCall _ args _ _ _ _ _ _ _) = args
 
 {- | The descriptive durable fence retained by the exact reservation that
 prepared this call.  It identifies the ownership record namespace but does
@@ -1171,7 +1173,7 @@ not itself grant mutation or settlement authority.
 providerWallCallFence ::
     PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Word64
-providerWallCallFence (PreparedProviderWallCall _ _ _ _ _ fenceValue _ _) = fenceValue
+providerWallCallFence (PreparedProviderWallCall _ _ _ _ _ _ fenceValue _ _) = fenceValue
 
 providerWallEpoch ::
     ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
@@ -1182,11 +1184,6 @@ providerWallFence ::
     ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
     Word64
 providerWallFence (ProviderWallAuthority _ fenceValue) = fenceValue
-
-data WslGlobalWallLease scope planId wallSpecId wallEpoch fence
-    = WslGlobalWallLease Word64 Word64
-
-type role WslGlobalWallLease nominal nominal nominal nominal nominal
 
 data WallReceipt scope planId provider wallSpecId wallEpoch fence
     = WallReceipt String
@@ -1245,7 +1242,7 @@ settleProviderWallCall prepared permit consume =
                     )
   where
     settleAuthorized
-        (PreparedProviderWallCall providerKey _ _ _ _ fenceValue _ _)
+        (PreparedProviderWallCall providerKey _ _ _ _ _ fenceValue _ _)
         observation =
             case observation of
                 SettledApplied epoch -> successful providerKey fenceValue epoch (Changed Created) "applied"

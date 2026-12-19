@@ -397,6 +397,9 @@ runTestSuite args = do
                     , RecoverySpec.tests
                     , RecoveryInterruptionSpec.tests
                     , RecursiveLifecycleSpec.tests
+                    , RecursiveLifecycleSpec.nativeProductionRegistryMigrationCase
+                    , RecursiveLifecycleSpec.nativeProductionProviderGroupCase
+                    , RecursiveLifecycleSpec.productionSnapshotRearmCase
                     , ReconcileSpec.tests
                     , RegistrySpec.tests
                     , RegistryPlanSpec.tests

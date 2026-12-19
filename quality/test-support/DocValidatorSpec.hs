@@ -34,6 +34,7 @@ import HostBootstrap.Quality.Documentation (
     checkRemainingWorkOrdering,
     checkRootDocStatus,
     checkSprintStructure,
+    checkGateHardware,
     checkSubstrateBudget,
     checkUtf8Encoding,
     checkValidationCitations,
@@ -92,6 +93,7 @@ fixtureCases =
     , testCase "backticked identifiers resolve against the tree, with a reviewed allowlist" identifierCase
     , testCase "every allowlisted identifier is cited by some governed page" allowlistLiveCase
     , testCase "a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline" substrateTokenCase
+    , testCase "a phase names at most one gate hardware set, and the set its substrate implies" gateHardwareCase
     , testCase "a plan standard with no contracts heading, or no lettered contract, is refused" contractScopeCase
     , testCase "an Active sprint without a Remaining Work section, and a sprint without a body status, are refused" sprintStructureCase
     , testCase "the phase header block ends at the first heading of level two or deeper" headerBlockCase
@@ -1804,6 +1806,110 @@ verifyMultilineFields root = do
     assertBool
         ("the edge into the acceptance phase is reported: " ++ unlines terminal)
         (any ("acceptance phases terminal" `isInfixOf`) terminal)
+
+{- | The one-machine rule as it reads a whole phase document (§ A, § C, § II).
+
+Each fixture is written in the wrapped prose form the plan uses, with the gate and the sprint declarations
+continuing across lines, because a fixture in a form the check already handled would pass against a broken
+reader too. Three refusals and one acceptance cover the budget; two refusals and one acceptance cover the
+gate hardware.
+-}
+gateHardwareCase :: IO ()
+gateHardwareCase = withSystemTempDirectory "hb-gate-hardware" verifyGateHardware
+
+-- | One phase document: its header substrate, each sprint's substrate, and the lines of its gate.
+data PhaseShape = PhaseShape
+    { shapeName :: String
+    , shapeHeader :: String
+    , shapeSprints :: [String]
+    , shapeGate :: [String]
+    }
+
+writeShapedPhase :: FilePath -> PhaseShape -> IO FilePath
+writeShapedPhase root shape = do
+    let plan = root </> "DEVELOPMENT_PLAN"
+        file = plan </> ("phase-" ++ shapeName shape ++ ".md")
+    createDirectoryIfMissing True plan
+    writeUtf8 file (unlines (phaseFixture shape))
+    pure file
+
+budgetOf :: FilePath -> FilePath -> IO [String]
+budgetOf root file = map renderViolation <$> checkSubstrateBudget root file
+
+hardwareOf :: FilePath -> FilePath -> IO [String]
+hardwareOf root file = map renderViolation <$> checkGateHardware root file
+
+-- | Exactly one refusal, and it says what the case is about.
+expectOneRefusal :: String -> String -> [String] -> IO ()
+expectOneRefusal label needle refusals = do
+    length refusals @?= 1
+    assertBool (label ++ ": " ++ unlines refusals) (any (needle `isInfixOf`) refusals)
+
+verifyGateHardware :: FilePath -> IO ()
+verifyGateHardware root = do
+    verifyAgreeing root
+    verifyBaselineHeaders root
+    verifyAcceleratorPairs root
+    verifyGateSets root
+
+-- | A header, sprints and gate that agree pass both checks.
+verifyAgreeing :: FilePath -> IO ()
+verifyAgreeing root = do
+    agreeing <- writeShapedPhase root (PhaseShape "26-agreeing" "apple-silicon" ["linux-cpu", "apple-silicon"] ["`cabal test all` on a macos/arm", "machine, then the host static gate"])
+    budgetOf root agreeing >>= (@?= [])
+    hardwareOf root agreeing >>= (@?= [])
+
+-- | A baseline header over a sprint declaring an accelerator is two machines, whichever baseline spelling it uses.
+verifyBaselineHeaders :: FilePath -> IO ()
+verifyBaselineHeaders root =
+    forM_ [("8-baseline-windows", "linux-cpu", "windows"), ("0-none", "none", "nvidia"), ("0-none-static", "none (static)", "nvidia")] (verifyBaselineOverSprint root)
+
+verifyBaselineOverSprint :: FilePath -> (String, String, String) -> IO ()
+verifyBaselineOverSprint root (name, header, sprint) = do
+    file <- writeShapedPhase root (PhaseShape name header ["linux-cpu", sprint] ["`cabal test all`"])
+    refusals <- budgetOf root file
+    expectOneRefusal ("a " ++ header ++ " header names the baseline") ("header declares the baseline but a sprint declares " ++ sprint) refusals
+
+-- | An accelerator header over a different accelerator sprint is two machines.
+verifyAcceleratorPairs :: FilePath -> IO ()
+verifyAcceleratorPairs root = do
+    file <- writeShapedPhase root (PhaseShape "26-apple-nvidia" "apple-silicon" ["nvidia"] ["`cabal test all` on a macos/arm machine"])
+    budgetOf root file >>= expectOneRefusal "the pair is named" "more than one non-baseline substrate: apple-silicon nvidia"
+
+-- | Two sets in one gate, the wrong set for the substrate, and the baseline phase that may name one.
+verifyGateSets :: FilePath -> IO ()
+verifyGateSets root = do
+    bothSets <- writeShapedPhase root (PhaseShape "27-both-sets" "nvidia" ["nvidia"] ["`cabal test all` on a linux/cuda machine and then", "on a windows/cuda machine"])
+    named <- hardwareOf root bothSets
+    assertBool ("both sets are named: " ++ unlines named) (any ("more than one gate hardware set: linux/cuda windows/cuda" `isInfixOf`) named)
+    wrongSet <- writeShapedPhase root (PhaseShape "28-wrong-set" "windows" ["windows"] ["`cabal test all` on a linux/cuda machine"])
+    hardwareOf root wrongSet >>= expectOneRefusal "the substrate's own hardware is named" "gate hardware is windows/cuda"
+    baselineGate <- writeShapedPhase root (PhaseShape "15-baseline-cuda" "linux-cpu" ["linux-cpu"] ["`cabal test all` and, on a linux/cuda host,", "the Incus gate"])
+    hardwareOf root baselineGate >>= (@?= [])
+
+phaseFixture :: PhaseShape -> [String]
+phaseFixture shape = preamble ++ concat (zipWith sprintBlock [1 :: Int ..] (shapeSprints shape)) ++ ["## Remaining Work", "", "None."]
+  where
+    (gateFirst, gateRest) = splitAt 1 (shapeGate shape)
+    preamble =
+        ["# Phase", "", "**Status**: Active", "**Depends on**: nothing", "**Substrates**: " ++ shapeHeader shape]
+            ++ ["**Gate**: " ++ unwords gateFirst]
+            ++ gateRest
+            ++ ["", "## Sprints", ""]
+
+-- | A closed sprint whose dated narrative names other machines, which no check reads.
+sprintBlock :: Int -> String -> [String]
+sprintBlock index declared =
+    [ "### Sprint 1." ++ show index ++ ": A sprint [Done]"
+    , ""
+    , "**Status**: Done"
+    , "**Substrates**: " ++ declared
+    , ""
+    , "#### Validation"
+    , ""
+    , "Ran on a macos/arm machine and then a windows/cuda machine."
+    , ""
+    ]
 
 writeUtf8 :: FilePath -> String -> IO ()
 writeUtf8 path content =

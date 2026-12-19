@@ -18,7 +18,9 @@ shared quality release and the smoke observes it (see [what ships](#what-ships-i
 carries the release yet: the published tags predate it and fail the quality smoke steps until the native
 quality-tool publication sprint of the
 [base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
-republishes them. Publication status and pulled digests are recorded in that phase.
+republishes the amd64 tags and the native arm64 publication sprint of the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) republishes the arm64
+tag. Publication status and pulled digests are recorded in those two phases.
 
 ## Tags and architecture
 
@@ -32,9 +34,12 @@ docker.io/tuee22/hostbootstrap:basecontainer-cuda-arm64
 ```
 
 The four names are the naming scheme. A tag exists in the registry only after a native host of its
-architecture has run `build-and-push` for its flavor, and the dated publications, which name the tags
-published so far, are recorded as gate evidence in the
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+architecture has run `build-and-push` for its flavor. One phase gate runs on one machine, so the
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+publishes and qualifies the amd64 tags and records their dated publications, which name the tags
+published so far, as gate evidence, and it owns the contract both architectures execute. The native arm64
+publication and qualification, which needs the Apple Silicon machine, is a sprint of the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md).
 `basecontainer-cuda-arm64` is built on demand ([CUDA on arm64](../languages/cuda.md#arm64)): a Linux GPU
 consumer on arm64, which the demo maps to that tag, pulls it only after a native arm64 host has published
 the CUDA flavor.
@@ -87,7 +92,9 @@ or a permanent digest-pinned consumer contract.
 A publication's immutable local-ID smoke runs before the push and its exact pulled-digest smoke runs
 afterward, and the resolved digest identifies that one publication; consumers continue to discover the
 rolling tag. The dated publications and their digests belong to the
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+for the amd64 tags and to the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) for the arm64 tag.
 
 ## Republishing
 
@@ -259,8 +266,10 @@ Agents build and publish the base images to Docker Hub as required. Publication 
 rebuild → republish → pull rule, so an agent runs `build-and-push` itself, without waiting for fresh
 direction, whenever the base inputs (`docker/basecontainer.Dockerfile`, the inputs under `core/warm-deps/` and the
 audited quality inventory the image ships) differ from those of the publication recorded in the owning
-development-plan sprint of the
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+development-plan sprint: that of the
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+for the amd64 tags, and that of the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) for the arm64 tag.
 The repository-environment gate on the `base` commands is a capability check, which an agent
 passes by running them through `poetry run` from the repository checkout, and not a separate authorization.
 The limits are the workflow's own and the credential policy's:
@@ -294,4 +303,6 @@ Publishing is a registry operation and not a git operation, so the git-history b
 | The Dockerfile layer order, the staged path's ignore rules, and the smoke's probe idiom and spellings | the quality-release cases of `tests/test_base_image.py` and `tests/test_haskell_source_guards.py` |
 
 The dated publications, their digests, and both smoke results are recorded as `**Gate evidence**` rows in
-the [base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+the [base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+for the amd64 tags and in the [Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md)
+for the arm64 tags.

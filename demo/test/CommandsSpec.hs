@@ -2842,6 +2842,12 @@ assertLinuxCpuRunsDaemonInCluster = do
   where
     assertDaemonIsInClusterPod plan = do
         let steps = NonEmpty.toList (stepPlanSteps plan)
+            ownRecord step = [Step.stepOperationKey step | Step.stepHasOwnResourceRecord step]
+            members step = ownRecord step <> Step.stepProjectedOperations step
+        map Step.operationKeyText (concatMap members steps)
+            @?= ["core:deploy-vm", "core:copy-source", "core:deploy-vm/core:copy-source/guest-alias", "core:deploy-kind", "project:deploy-registry"]
+        map (Step.operationKeyText . Step.stepOperationKey) (filter Step.stepUsesNativeProviderReverse steps)
+            @?= ["core:deploy-vm", "core:copy-source"]
         map frameId (NonEmpty.toList (chainFrames plan)) @?= ["host-orchestrator-0", "vm-orchestrator-1", "vm-project-container-2"]
         -- Incus does not forward the guest NodePort to the host, so the Linux CPU
         -- accelerator daemon is an in-cluster pod (dialing the web ClusterIP), NOT a

@@ -57,6 +57,7 @@ module FakeCluster (
     armDeleteRefusal,
     armDeleteThenRefusal,
     armDeleteNoop,
+    armEmptyClusterNodeListing,
     armUpdateRefusal,
     armUpdateStderr,
     armRelayRemovalRefusal,
@@ -235,6 +236,9 @@ armDeleteThenRefusal root = writeFile (root </> "delete-then-refusal") "once\n"
 
 armDeleteNoop :: FilePath -> IO ()
 armDeleteNoop root = writeFile (root </> "delete-noop") "once\n"
+
+armEmptyClusterNodeListing :: FilePath -> IO ()
+armEmptyClusterNodeListing root = writeFile (root </> "empty-cluster-node-listing") "once\n"
 
 armUpdateRefusal, armUpdateStderr :: FilePath -> IO ()
 armUpdateRefusal root = writeFile (root </> "update-refusal") "once\n"
@@ -442,8 +446,10 @@ serveFakeClusterClient root argv = case argv of
     -- The container runtime
     ["container", "ls", "--all", "--filter", label, "--format", "{{.Names}}"]
         | Just cluster <- stripPrefix "label=io.x-k8s.kind.cluster=" label -> do
-            nodes <- readNodes root
-            mapM_ (emitLine . fst) (filter ((nodePrefix cluster `isPrefixOf`) . fst) nodes)
+            empty <- consumeRelayArm root "empty-cluster-node-listing"
+            unless empty $ do
+                nodes <- readNodes root
+                mapM_ (emitLine . fst) (filter ((nodePrefix cluster `isPrefixOf`) . fst) nodes)
     ["container", "ls", "--all", "--quiet", "--no-trunc", "--filter", filterArg] ->
         case stripAnchoredName filterArg of
             Just name -> do

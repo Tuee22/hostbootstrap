@@ -14,19 +14,44 @@ total refusal the row declares, and the first case asserts that the row's own
 declaration agrees with the gate host it is running on. The family is therefore
 the same size everywhere, which is what "CoverageManifest" checks.
 -}
-module WslGlobalWallWindowsSpec (tests) where
+module WslGlobalWallWindowsSpec (tests, preparedWallTests) where
 
 import ConditionalCase (conditionalCase)
 import Control.Exception (bracket)
+import Control.Monad (forM_, join)
 import qualified Data.ByteString as ByteString
+import Data.IORef (newIORef, readIORef, writeIORef)
+import qualified Data.List.NonEmpty as NonEmpty
+import qualified Data.Text as Text
 import Expect (expectRightLabelled)
+import qualified Fixture
+import HostBootstrap.Cluster.Budget (
+    ProviderKey (Wsl2ProviderKey),
+    admitProviderBudget,
+    effectiveBudgetValue,
+    prepareProviderWallCall,
+    providerWallEpoch,
+    providerWallFence,
+    withLiveProviderWall,
+    withProviderBudgetCapability,
+    withProviderWallReservation,
+    withValidatedBudget,
+ )
+import HostBootstrap.Cluster.Cordon.Foundation (mkResourceBudget)
+import HostBootstrap.Lifecycle.Prepared (preparedGateFence, preparedGateJournalVersion)
 import HostBootstrap.Ownership.Object (ObjectIdentity)
 import HostBootstrap.Ownership.Primitive (rowLinkNoReplace, rowObserveIdentity, withOwnershipRow)
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
+import HostBootstrap.ProjectPlan
+import HostBootstrap.Reconcile hiding (plannedResourceKey)
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
+import HostBootstrap.Step (StepFrame (StepFrame), StepObservation (StepChanged), deployVMStep, mkStepPlan)
 import HostBootstrap.Wsl2.GlobalWall
 import HostBootstrap.Wsl2.GlobalWall.ConfigBytes (mergeManagedWslConfig, mkManagedWslConfigSpec)
 import HostBootstrap.Wsl2.GlobalWall.Host
+import HostBootstrap.Wsl2.GlobalWall.Location (openHostWallLocation)
 import HostBootstrap.Wsl2.GlobalWall.Windows
+import PrepareFixture (bindFixtureGate, gateForValues)
 import System.Directory (doesFileExist, removeFile)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
@@ -171,3 +196,75 @@ observeIdentity target = do
     case observed of
         Right (Just identity) -> pure identity
         other -> assertFailure ("expected a native file identity, got " <> show other)
+
+preparedWallTests :: TestTree
+preparedWallTests = testGroup "WslPreparedGlobalWallSpec" [testCase "only the exact prepared provider wall can reach the file" preparedWallCase]
+
+preparedWallCase :: IO ()
+preparedWallCase =
+    withSystemTempDirectory "hostbootstrap-prepared-wsl-wall" $ \directory -> do
+        let target = directory </> ".wslconfig"
+            original = "# operator bytes\r\n[wsl2]\r\nkernel=C:\\\\custom\r\n"
+        ByteString.writeFile target original
+        location <- openHostWallLocation HostWallJournalFailure target (directory </> "state") >>= expectRightLabelled "open wall"
+        graph <- expectRightLabelled "make plan" (mkStepPlan [deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))])
+        Fixture.withFixtureProjectPlanConfig (\config -> config{Fixture.resources = Fixture.Resources 4 "8GiB" "40GiB"}) graph $ \plan _ -> do
+            let node = NonEmpty.head (forward plan)
+                key = plannedStepOperationKey node
+                digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                prepareGate planDigest operation =
+                    bindFixtureGate "ReservationOutcomeUnknown" "wsl-wall:provision"
+                        <$> gateForValues planDigest operation "provider-wall" 27 4
+            gate <- prepareGate digest (Text.pack (operationKeyText key))
+            wrongPlan <- prepareGate "another plan" (Text.pack (operationKeyText key))
+            wrongOperation <- prepareGate digest "another-provider"
+            differentStorage <- expectRightLabelled "valid incompatible storage ceiling" (mkResourceBudget 4 (8 * 1024 ^ (3 :: Int)) (41 * 1024 ^ (3 :: Int)))
+            capturedRequest <- newIORef Nothing
+            let apply wall = do
+                    writeIORef capturedRequest (Just wall)
+                    applyGlobalWallWithStatus ownershipRowForHost location wall
+                summarize live =
+                    withLiveProviderWall
+                        live
+                        (\authority change -> (providerWallEpoch authority, providerWallFence authority, change, False))
+                        (\authority _lease change -> (providerWallEpoch authority, providerWallFence authority, change, True))
+                checkWall budget settle = do
+                    forM_ [(budget, wrongPlan), (budget, wrongOperation), (differentStorage, gate)] $ \(wantedBudget, suppliedGate) -> do
+                        settle wantedBudget suppliedGate >>= \outcome -> case outcome of
+                            Left Conflict{} -> pure ()
+                            other -> assertFailure ("expected a pre-effect refusal, got " ++ show other)
+                        readIORef capturedRequest >>= (@?= Nothing)
+                        ByteString.readFile target >>= (@?= original)
+                    (epoch, fence, change, wslLease) <- settle budget gate >>= expectRightLabelled "settle the observed wall"
+                    (fence, change, wslLease) @?= (preparedGateFence gate, Changed Created, True)
+                    assertBool "the wall epoch belongs to its own record" (epoch > 0 && epoch /= fence)
+                    settle budget gate >>= (@?= Right (epoch, fence, Unchanged, True))
+                    wall <- readIORef capturedRequest >>= maybe (assertFailure "the wall was not applied") pure
+                    observeGlobalWallEpoch ownershipRowForHost location wall >>= (@?= Right (Just epoch))
+                    managed <- ByteString.readFile target
+                    assertBool "the native file contains the admitted settings" (ByteString.isInfixOf "processors=4" managed)
+                    let restore owner = restoreWslProviderWallAt ProviderStartProjectionAuthority owner budget gate location
+                    restore "another provider" >>= \outcome -> case outcome of
+                        Left (Failure detail) -> assertBool "the recovered lease names its original provider" ("ForeignWallOwner" `Text.isInfixOf` failureCause detail)
+                        other -> assertFailure ("expected a foreign wall refusal, got " ++ show other)
+                    ByteString.readFile target >>= (@?= managed)
+                    restore "owned provider" >>= (@?= Right ())
+                    observeGlobalWallEpoch ownershipRowForHost location wall >>= (@?= Right Nothing)
+                    restore "owned provider" >>= (@?= Right ())
+                    ByteString.readFile target >>= (@?= original)
+            testProvider <- expectRightLabelled "exact resource" $ withPlannedResourceOfKind plan ProviderResourceKind key $ \provider -> do
+                runPrepared <- expectRightLabelled "prepare provider" $
+                    join $
+                        withObservedProjectResource plan provider 19 (preparedGateJournalVersion gate) $ \handle -> do
+                            descriptor <- plannedProjectOperation plan provider handle "wsl-wall:provision"
+                            withPreparedZeroDependencyOperation descriptor gate $ \operation preconditions -> do
+                                runReserved <- expectRightLabelled "admit exact wall" $ join $ withValidatedBudget plan $ \validated ->
+                                    withProviderBudgetCapability plan provider Wsl2ProviderKey $ \capability ->
+                                        join $ admitProviderBudget validated capability $ \spec effective ->
+                                            join $ withProviderWallReservation plan provider spec gate $ \reservation -> do
+                                                call <- prepareProviderWallCall "provider" spec reservation
+                                                pure $ checkWall (effectiveBudgetValue effective) $ \wantedBudget suppliedGate ->
+                                                    withWslProviderWallSettlement ProviderStartProjectionAuthority "owned provider" wantedBudget call suppliedGate operation preconditions apply summarize
+                                runReserved
+                runPrepared
+            testProvider

@@ -7,7 +7,7 @@
 and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` to
 qualify the idempotent reconciliation assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` ; pass ; covers 854a7eefa8af87848189cb9d27b227adffb4d8858bf6e98dddba3badf2d868cf
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` ; pass ; covers cf5f3e75a5a33748bbc583aa4a2b35fc448805556d985d1d77e0654b65833247
 **Evidence covers**: `quality/scopes/8.yaml`
 
 > **Purpose**: Bring each host dependency to a declared state idempotently, with substrate applicability
@@ -2348,11 +2348,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 8.42: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline idempotent-ensure-controls --test-show-details=direct` passed (1 case in 16.66 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 8 covers digest measured cf5f3e75a5a33748bbc583aa4a2b35fc448805556d985d1d77e0654b65833247 after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` ; pass ; covers 854a7eefa8af87848189cb9d27b227adffb4d8858bf6e98dddba3badf2d868cf
 **Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-28 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-28 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate

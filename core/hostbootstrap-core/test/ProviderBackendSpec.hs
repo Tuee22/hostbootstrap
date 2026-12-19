@@ -18,7 +18,7 @@ import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import qualified TestDependency
 import Control.Exception (SomeException, displayException, try)
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import Control.Monad (forM_, void, when)
+import Control.Monad (forM_, unless, void, when)
 import ConditionalCase (conditionalCase)
 import qualified Data.Aeson as Aeson
 import Data.Aeson ((.=))
@@ -73,6 +73,7 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
 import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Amd64, Arm64), Substrate (..), SubstrateName (AppleSilicon, LinuxCpu, LinuxGpu, WindowsCpu, WindowsGpu))
 import HostBootstrap.Readiness (ProbeFailure (ProbeFailure))
@@ -92,6 +93,7 @@ import qualified HostBootstrap.Substrate.Provider.WslDisk as WslDisk
 import qualified HostBootstrap.Substrate.Provider.Ownership as Owned
 import HostBootstrap.Substrate.Provider.Reconcile
 import qualified HostBootstrap.Wsl2 as Wsl2
+import HostBootstrap.Wsl2.GlobalWall.Windows (windowsGlobalWallSupported)
 import PlatformPath (hostFixturePath)
 import PrepareFixture (assertPackageGateCommitment, describedGateFor, reservationGateFor)
 import qualified SourceGuard
@@ -153,7 +155,7 @@ tests :: TestTree
 tests =
     testGroup
         "ProviderBackendSpec"
-        ([wslFractionalDiskCase, drvFsCorrespondenceCases] <> limaSizingCases <> incusSizingCases <> guestVmTransactionCases <> guestVmReportCases <> retainedOperationCases <> providerSourceCases <> provisionAndReadinessCases <> portableCases <> backendAdmissionCases <> retainedClientCases <> lifecycleCases <> discoveryCases <> providerRecordCases <> aliasPreparationCases <> aliasBackendAdmissionCases <> [testGroup "prepared guest alias acquisition" aliasAcquisitionCases, testGroup "prepared guest alias release" aliasReleaseCases, testGroup "node guest alias route" nodeAliasCases])
+        ([wslFractionalDiskCase, wslPreparedProvisionBudgetCase, wslRetainedGateCase, drvFsCorrespondenceCases] <> limaSizingCases <> incusSizingCases <> guestVmTransactionCases <> guestVmReportCases <> retainedOperationCases <> providerSourceCases <> provisionAndReadinessCases <> portableCases <> backendAdmissionCases <> retainedClientCases <> lifecycleCases <> discoveryCases <> providerRecordCases <> aliasPreparationCases <> aliasBackendAdmissionCases <> [testGroup "prepared guest alias acquisition" aliasAcquisitionCases, testGroup "prepared guest alias release" aliasReleaseCases, testGroup "node guest alias route" nodeAliasCases])
 
 {- | Keep the provider's decisions in the binary and its effects in argv.
 
@@ -1509,6 +1511,74 @@ guestVmReportCases =
              ]
         )
     ] <> wslBackendOriginCases
+
+wslPreparedProvisionBudgetCase :: TestTree
+wslPreparedProvisionBudgetCase = testCase "prepared WSL provisioning refuses another storage budget before native ownership" $
+    withSystemTempDirectory "hostbootstrap-wsl-provision-budget" $ \temporary -> do
+        root <- canonicalizePath temporary
+        self <- getExecutablePath
+        let config = HostConfig (Substrate WindowsCpu Amd64) (Map.singleton Wsl (fixtureExe self))
+            share = HostPathShare root shareGuestPath Nothing
+            budget = ResourceEnvelope 4 "8GiB" "21GiB"
+            detail = FailureDetail "admit WSL provider wall"
+                "InvalidProviderPackage \"the WSL backend has a different budget than the prepared provider node\"" DoNotRetry
+        spec <- expectRight (mkWsl2BackendSpec config wsl2Provider budget share)
+        discovered <- discoverStrongProviderBackend config spec $ \backend ->
+            withPreparedProviderFixture (ProviderUnderTest backend) 17 $ \_ _ _ prepared -> do
+                result <- runWsl2ProviderProvisionCall backend prepared
+                case result of
+                    Left errorDetail -> errorDetail @?= Failure detail
+                    Right _ -> assertFailure "the prepared WSL provision accepted a different complete budget"
+                listDirectory root >>= (@?= [])
+        expectRight discovered
+        unless windowsGlobalWallSupported $ do
+            let expectedBudget = ResourceEnvelope 4 "8GiB" "20GiB"
+            matching <- expectRight (mkWsl2BackendSpec config wsl2Provider expectedBudget share)
+            checked <- discoverStrongProviderBackend config matching $ \backend ->
+                withPreparedProviderFixture (ProviderUnderTest backend) 17 $ \_ _ _ prepared -> do
+                    call <- runWsl2ProviderProvisionCall backend prepared >>= expectRight
+                    case settleProviderProvision Nothing prepared call of
+                        Left (Unsupported explanation) -> explanation @?= UnsupportedDetail "provision provider"
+                            "this host's native guest-VM identity row requires Lima"
+                        other -> assertFailure ("expected native WSL refusal, got " <> showEither other)
+                    listDirectory root >>= (@?= [])
+            expectRight checked
+
+wslRetainedGateCase :: TestTree
+wslRetainedGateCase = testCase "retained WSL reverse refuses another plan or operation before touching provider state" $
+    withSystemTempDirectory "hostbootstrap-wsl-retained-gate" $ \temporary -> do
+        root <- canonicalizePath temporary
+        self <- getExecutablePath
+        let config = HostConfig (Substrate WindowsCpu Amd64) (Map.singleton Wsl (fixtureExe self))
+            authority = ProviderStartProjectionAuthority
+            share = HostPathShare root shareGuestPath Nothing
+        spec <- expectRight (mkWsl2BackendSpec config wsl2Provider limaEnvelope share)
+        discovered <- discoverStrongProviderBackend config spec $ \backend ->
+            withPreparedProviderFixture (ProviderUnderTest backend) 17 $ \execution _ _ prepared -> do
+                gate <- provisionGateFor (ProviderUnderTest backend) execution
+                let bound = preparedProviderProvisionBinding prepared
+                    plan = preparedProviderBindingPlanDigest bound
+                    key = preparedProviderBindingResourceKey bound
+                    generation = RetainedProviderGeneration plan key 17
+                    wrongGenerations =
+                        [ generation{retainedGenerationPlanDigest = plan <> "-other"}
+                        , generation{retainedGenerationResourceKey = key <> "-other"}
+                        , generation{retainedGenerationNumber = 0}
+                        ]
+                    failure = Failure (FailureDetail "validate WSL2 provider backend"
+                        "the reverse gate did not prepare this retained provider operation" DoNotRetry)
+                    stop retained = runRetainedWsl2ProviderStop authority backend retained gate
+                    destroy retained = runRetainedWsl2ProviderDelete authority backend retained gate
+                forM_ wrongGenerations $ \retained -> do
+                    stop retained >>= (@?= Left failure)
+                    destroy retained >>= (@?= Left failure)
+                unless windowsGlobalWallSupported $ do
+                    let unsupported = Left (Unsupported (UnsupportedDetail "reverse retained WSL provider"
+                            "this host's native guest-VM identity row requires Lima"))
+                    stop generation >>= (@?= unsupported)
+                    destroy generation >>= (@?= unsupported)
+                listDirectory root >>= (@?= [])
+        expectRight discovered
 
 wslFractionalDiskCase :: TestTree
 wslFractionalDiskCase = testCase "WSL fractional-GiB storage refuses before namespace or command" $

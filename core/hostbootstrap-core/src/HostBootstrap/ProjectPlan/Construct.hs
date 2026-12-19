@@ -77,6 +77,7 @@ import HostBootstrap.Lifecycle.Mode (
     lifecycleProfileEpoch,
     lifecycleProfileName,
     lifecycleProfileProjectName,
+    lifecycleProfileRetainedPlanDigest,
     lifecycleProfileStoreIdentity,
     planSnapshotCanonicalBytes,
     planSnapshotConfigDigest,
@@ -97,6 +98,7 @@ import HostBootstrap.Lifecycle.Mode (
     recoveredProductionProfileStoreIdentity,
  )
 import HostBootstrap.Lifecycle.Plan (
+    matchRecordedPlanEncoding,
     planDigestBindingDigestKernel,
     projectPlanProfileEpochKernel,
     projectPlanProfileNameKernel,
@@ -275,7 +277,7 @@ withProjectPlan ::
     NonEmpty (PlanDraft scope specDigest (cfg scope)) ->
     (forall planId. ProjectPlan scope specDigest planId configId cfg -> a) ->
     Either PlanError a
-withProjectPlan profile root config drafts =
+withProjectPlan profile root config drafts use =
     withProjectPlanKernel
         (lifecycleProfileName profile)
         (lifecycleProfileEpoch profile)
@@ -284,6 +286,7 @@ withProjectPlan profile root config drafts =
         root
         config
         drafts
+        (\plan -> use (maybe plan (`matchRecordedPlanEncoding` plan) (lifecycleProfileRetainedPlanDigest profile)))
 
 -- | The authenticated binding retained by an exact child-plan authority.
 childPlanAuthorityBinding ::
@@ -539,6 +542,7 @@ withRecoveredProductionProjectPlan
                 profileEpoch
                 profileProject
                 profileStore
+                profilePlan
                 root
                 config
                 drafts

@@ -9,7 +9,7 @@ recursive lifecycle command), Phase 22 (service-runtime activation and `service 
 from `demo/`, the complete host static gate (§ JJ), and live
 `hostbootstrap run -- project up`, `hostbootstrap run -- project down`,
 `hostbootstrap run -- project destroy`, and `hostbootstrap run -- test run --gate worked-demo all` reporting every required case passed
-inside the universal `linux-cpu` realization on any supported outer host
+inside the universal `linux-cpu` realization on one supported outer host
 Also validate the independently selected demo docs and code gate, generated-output hygiene, approved mutation and full browser journey receipts after test init.
 **Gate kind**: deferred
 **Evidence covers**: `quality/scopes/24.yaml` `.dockerignore` `.hlint.yaml` `core/cabal.project` `core/hostbootstrap-core/app` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/src` `core/hostbootstrap-core/test` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md` `demo/README.md` `demo/app` `demo/cabal.project` `demo/chart` `demo/docker` `demo/documents` `demo/hostbootstrap-demo.cabal` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/routed.ts` `demo/playwright/tests` `demo/quality` `demo/src` `demo/test` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `fourmolu.yaml` `hostbootstrap` `pyproject.toml` `quality/policy/readability.json` `tests`
@@ -32,6 +32,10 @@ the demo's `check-code` inside the image. The base publisher has its own compati
 Sprints 24.30 and 24.41 are the worked-demo Production and Harness live confirmations of the
 host-static recursive lifecycle command completed by Phase 17. The
 [code-check doctrine](../documents/engineering/code_check_doctrine.md) defines the checks by owner.
+
+Windows-only code and live Windows observation belong to the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) under the one-machine rule (§ II), so every
+sprint of this phase is built, tested, and confirmed on the one machine that runs the phase gate.
 
 ## Sprints
 
@@ -4131,7 +4135,7 @@ bootstrapper and harness-owned durable Windows launcher succeeds at 20:33:23 UTC
 Its generated Production config measures SHA-256
 `5ec0092759c6818db0879c97399f5f33f345062781adf06d5e8214378fbb0a22` and declares 6 CPUs,
 10 GiB memory, and 80 GiB storage. The independently provisioned Linux host also passes every static
-gate leg, as recorded in Sprint 29.5, and is removed before Production bring-up begins.
+gate leg and is removed before Production bring-up begins.
 The same durable launcher runs the repository Python bootstrapper's complete Production sequence:
 
 | Command | Result | Duration |
@@ -4159,8 +4163,8 @@ It exits 1 at 22:08:19 UTC after 2,512.69 seconds with `0/12 passed`: an invalid
 Kind image extraction causes failed bring-up, and the corrected close check preserves the unresolved
 run instead of releasing its mode. Sprint 28.5 records the image, layer, retained lease, and wall audit.
 
-The final session-journal and canonical-resource corrections pass the complete Windows static gate,
-recorded in Sprint 29.5: core 2,547/2,547, demo 151/151 plus 2,547/2,547 core cases, Python code
+The final session-journal and canonical-resource corrections pass the complete Windows static gate:
+core 2,547/2,547, demo 151/151 plus 2,547/2,547 core cases, Python code
 checks, and 251/251 Python cases. The independent x86_64 Linux gate also passes: 2,552 core cases,
 151 demo cases, both Python legs, and the complete demo workspace. The focused demo gate passes
 all 151 cases on both platforms. The 46 covered
@@ -5016,8 +5020,7 @@ The complete Linux gate in the Production guest exits 0 at 21:41:23 UTC after 1,
 core build and 2,552/2,552 cases in 327.64 seconds; the complete demo workspace at 159/159 in
 2.08 seconds plus 2,552/2,552 core cases in 326.72 seconds; Python code checks and 251/251 tests
 in 3.31 seconds. Both workspaces on both hosts report the provider-live component's declared
-no-request result. The 857-file portability subset matches between Windows and Linux before and
-after the gate; Sprint 29.5 records its digest, commands, and cache configuration.
+no-request result.
 
 All live commands use this checkout's repository Python bootstrapper,
 `poetry run hostbootstrap run --project-root demo`, on `DESKTOP-R6BTBVS`.
@@ -5182,7 +5185,8 @@ preflight to reject unused pragmas. This sprint owns two production source modul
   the extension required by its Windows empty cases.
 - Guard `OverloadedStrings` in the ownership-row selector with the Windows condition that uses it.
 - Validate the source-only change with the host static gate; native Windows confirmation remains
-  owned by Phases 28 and 29, and Sprint 24.50 separately owns the live worked-demo confirmation.
+  owned by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), and Sprint 24.50
+  separately owns the live worked-demo confirmation.
 
 #### Validation
 
@@ -5192,7 +5196,7 @@ component and 159/159 demo cases pass. The subsequent native
 `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` exits 0 with
 2,552/2,552 in 453.84 seconds plus the provider-live component's declared no-request result.
 Both Python host-static commands pass, with 251/251 tests in 1.89 seconds. The same current source
-also passes the complete arm64 Linux static gate recorded in Phase 29. These are POSIX-host
+also passes the complete arm64 Linux static gate. These are POSIX-host
 confirmations; the reopened Windows acceptance retains its own required native run. The governed
 style and testing contracts remain accurate.
 
@@ -5399,8 +5403,7 @@ Ambient Colima profile/budget/configuration, Docker context, all 38 pre-live con
 all 11 image entries, and credential-configuration hashes are unchanged; Docker image listing
 order differs, with no image-set change. All three owned observers stop with exit 0 at
 20:08:08 UTC, and their exact PIDs are absent. The separately owned Linux static-gate
-container is retained through final documentation validation, then removed at 20:19:05 UTC;
-Phase 29 records its 11/11 Linux documentation check and unchanged ambient-state audit.
+container is retained through final documentation validation, then removed at 20:19:05 UTC.
 The native closing `DocValidatorSpec` command passes 11/11 in 3.56 seconds at
 20:14:47 UTC (301.80 seconds including the refreshed dependency/project/test build),
 before the next phase's separate live Colima gate starts.
@@ -5519,8 +5522,9 @@ The complete retained Production `.data` tree matches its post-Production finger
 The installed binary bytes/identity and all five 32-byte mode-0600 identity-file metadata remain
 unchanged. The ambient Docker context, Colima profile listings/configuration hashes, and Docker
 credential hash match the visit's initial snapshot. Unrelated workloads are left in place; their
-container IDs are not claimed stable during concurrent external work. The separate Phase 29 static
-container remains temporarily for final documentation validation and its own cleanup.
+container IDs are not claimed stable during concurrent external work. The separate arm64 Linux static
+container remains temporarily for
+final documentation validation and its own cleanup.
 
 The runbook now states the combined pristine-visit Production-to-Harness sequence and the separate
 native direct-Colima leg. No runtime contract changes. The unchanged-source Apple matrix also supplies
@@ -5737,8 +5741,12 @@ Every probe the demo runs in a guest or cluster frame for readiness or for a cas
 argument vector run through the one interpreter, or a lifted typed binary operation, with every comparison done
 in Haskell. Under the plan standards' interpreter-text rule, the only irreducible interpreter residue is the
 core guest-bootstrap module. Sprint 24.53 owns the image-build, image-verification, and published-base pull
-paths, Sprint 24.78 the Windows host-daemon lifecycle, and Sprint 24.79 the whole-module absence guard and the
-core PowerShell quoter's deletion.
+paths. The Windows host-daemon lifecycle, the whole-module absence guard and the deletion of the core PowerShell
+quoter can be built and run only on Windows, so they belong to the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), in its
+[Sprint 28.12](phase-28-windows-and-wsl2-substrate.md#sprint-2812-the-windows-host-daemon-runs-through-the-sealed-detached-launch-planned)
+and its
+[Sprint 28.13](phase-28-windows-and-wsl2-substrate.md#sprint-2813-the-demo-module-hands-no-interpreter-an-argument-vector-and-core-carries-no-powershell-quoter-planned).
 
 #### Deliverables
 
@@ -6903,7 +6911,7 @@ wall spec alone, minted from the step execution's plan digest and `PreparedGate`
 `WslGlobalWallLease` need a WSL prepared provider start that applies the wall through `applyGlobalWall` inside it, the way the
 Colima backend does, so a WSL wall can never be settled apart from the distribution it cordons. Both are core work with a
 Windows-only live observation, so they are [Sprint 24.89](#sprint-2489-the-provider-wall-reservation-binds-the-wall-and-not-a-workload-partition-done)
-and [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-planned),
+and [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-active),
 and this sprint becomes the demo's adoption of them.
 
 #### Remaining Work (after the decision)
@@ -7288,9 +7296,9 @@ delivered service config carries the replica request and not the parent's `10GiB
 
 None.
 
-### Sprint 24.74: Installed signing seeds are pair-checked, durable, and owner-only [Active]
+### Sprint 24.74: Installed signing seeds are pair-checked, durable, and owner-only [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`,
 `core/hostbootstrap-core/test/IdentityInstallSpec.hs`
 **Substrates**: none
@@ -7302,8 +7310,15 @@ None.
 after copying a stable project binary; it installs or validates the handoff, build, and activation identities.
 `validateInstalledIdentity` is the identity gate before every non-dry-run `project up`. Its key-pair refusals
 stop an operator from running with a public half that does not belong to the retained secret. The handoff,
-build, and activation seeds are readable by the owner alone on every host, survive a crash once published, and a
+build, and activation seeds are readable by the owner alone on POSIX hosts, survive a crash once published, and a
 publication that fails reports its own cause; a retained seed with wider access is refused rather than kept.
+
+Owner-only access on Windows is a different mechanism that only a Windows host can compile and exercise: a protected
+owner-only DACL with no inherited entries on each new secret, and the refusal of a retained seed whose DACL grants
+access to any principal other than the owner, SYSTEM, and Administrators. Under the one-machine rule (§ II) that work
+is [Sprint 28.11](phase-28-windows-and-wsl2-substrate.md#sprint-2811-installed-signing-seeds-are-owner-only-on-windows-planned)
+of the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), and this sprint closes on the one
+POSIX machine that runs its gate.
 
 #### Deliverables
 
@@ -7316,18 +7331,18 @@ publication that fails reports its own cause; a retained seed with wider access 
   (`UserInterrupt`, `ThreadKilled`) aborts the install. When the link fails and the destination is still absent,
   `ensureSecret`, `ensurePublic`, and `ensureActivationPublic` return a `Left` carrying the link error rather
   than a later "failed to read ... does not exist".
-- The temporary is fsynced before it is linked and its directory is fsynced after (`FlushFileBuffers` on
-  Windows), so a crash cannot leave a published, empty or truncated key.
+- The temporary is fsynced before it is linked and its directory is fsynced after (on Windows the shared
+  publication primitives flush the file's buffers instead), so a crash cannot leave a published, empty or
+  truncated key.
 - On POSIX, each new secret is published with mode 0600, set explicitly rather than inherited from the temporary
-  file's default. On Windows, each new secret receives an explicit protected owner-only DACL with no inherited
-  entries.
+  file's default.
 - The secret loaders refuse a retained seed whose POSIX mode grants any group or other bit
-  (`mode .&. 0o077 /= 0`), or whose Windows DACL grants access to any principal other than the owner, SYSTEM,
-  and Administrators.
+  (`mode .&. 0o077 /= 0`).
 
 #### Validation
 
-The host static gate (`cabal test all` from `core/`) on every host. `IdentityInstallSpec` gains these cases.
+The `IdentityInstallSpec` and `AuthoritySpec` counts recorded below were observed on a POSIX host.
+`IdentityInstallSpec` gains these cases.
 After provisioning, `validateInstalledIdentity` is called directly with `.handoff.pub` overwritten by another
 valid key, then with `.activation.pub` overwritten the same way, and each case asserts its exact mismatch
 message. Each of the four handoff/activation files is truncated and then deleted, with the exact message
@@ -7337,15 +7352,12 @@ not match". A malformed `.build.key` and a malformed `.activation.key` are prese
 `provisionInstalledIdentity`. A case drives the publication path with a link step that throws an
 `IOException` (the link action is a parameter of the module-internal publisher, supplied by the test through
 the module's test export) and asserts the `Left` carries that error's text and the destination is absent. On
-POSIX, `fileMode .&. 0o077 == 0` is asserted for all three secrets after provisioning, and a retained seed
-chmod-ed to 0644 is refused. On Windows, the provisioned secrets' DACL is asserted owner-only, and a retained
-seed whose DACL grants Authenticated Users read is refused.
+POSIX, the mode of all three secrets is asserted to be exactly 0600 after provisioning, and a retained seed
+chmod-ed to 0640, which grants the group read, is refused by both provisioning and validation.
 
-#### Remaining Work
+Dated evidence, 2026-12-04 (`core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`, `IdentityInstallSpec` 10 of 10): `publishNoReplace` catches only `IOException` from the link, fsyncs the temporary before linking and the directory after (`syncPublishedFile`, `syncPublishedParent`), and returns the link error; `ensureSecret`, `ensurePublic` and `ensureActivationPublic` return it as `Left` when the destination is still absent, asserted by a case that squats a directory on the secret's name. On POSIX each published file is set to 0600 explicitly (the old publication left 0644 secrets next to the test binary, found when a stale 0644 key was refused), and `provisionInstalledIdentity` and `validateInstalledIdentity` refuse a retained handoff, build or activation seed whose mode has any group or other bit, asserted by a case on a 0640 seed (`IdentityInstallSpec` 11 of 11). A case now writes a malformed file over each of the five identity files in turn and over a missing one, asserts `validateInstalledIdentity` refuses each and rewrites nothing (`IdentityInstallSpec` 12 of 12). This host is POSIX, so the protected owner-only DACL on new secrets and the refusal of a wider DACL were not written here; they are Sprint 28.11 of the Windows and WSL2 acceptance phase.
 
-Done 2026-12-04 (`core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`, `IdentityInstallSpec` 10 of 10): `publishNoReplace` catches only `IOException` from the link, fsyncs the temporary before linking and the directory after (`syncPublishedFile`, `syncPublishedParent`), and returns the link error; `ensureSecret`, `ensurePublic` and `ensureActivationPublic` return it as `Left` when the destination is still absent, asserted by a case that squats a directory on the secret's name. On POSIX each published file is set to 0600 explicitly (the old publication left 0644 secrets next to the test binary, found when a stale 0644 key was refused), and `provisionInstalledIdentity` and `validateInstalledIdentity` refuse a retained handoff, build or activation seed whose mode has any group or other bit, asserted by a case on a 0640 seed (`IdentityInstallSpec` 11 of 11). Still owed: the Windows protected owner-only DACL on new secrets and its refusal of a wider DACL (this host is POSIX). A case now writes a malformed file over each of the five identity files in turn and over a missing one, asserts `validateInstalledIdentity` refuses each and rewrites nothing (`IdentityInstallSpec` 12 of 12); the sprint stays Active only for the Windows DACL, which needs a Windows host.
-
-2026-12-08: the remaining POSIX work landed in `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs` and
+Dated evidence, 2026-12-08: the remaining POSIX work landed in `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs` and
 `core/hostbootstrap-core/test/IdentityInstallSpec.hs` (17 of 17). `publishNoReplaceWith` is the module's test export of the
 publisher with its link step supplied (`publishNoReplace` passes `linkNoReplace`), and it is the one core export this
 sprint adds (pinned in `core/hostbootstrap-core/test/SealedExportInventory.hs`). New cases: "validation names a
@@ -7359,14 +7371,9 @@ install and leaves nothing behind" (`UserInterrupt` escapes, no temporary left).
 handoff pair" now uses the needle "handoff key pair does not match", and "read-only validation refuses a missing
 build identity" asserts `.build.key` is still absent. `AuthoritySpec` passed 417 of 417 with the export pinned.
 
-- Windows only: the protected owner-only DACL with no inherited entries on each new secret (`restrictToOwner` is a
-  no-op under `mingw32_HOST_OS`), and the refusal in `retainedSecretAccess` of a retained seed whose DACL grants any
-  principal other than the owner, SYSTEM, and Administrators. Neither is written: the `Win32` package exposes no
-  `SetNamedSecurityInfo` or DACL reader, so both need an advapi32 foreign import (for example an SDDL
-  `D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)` applied with `SetNamedSecurityInfoW`, and the DACL read back with
-  `GetNamedSecurityInfoW`), and this session has no Windows host to compile or run it, so it would land unbuilt on
-  the one platform it protects. The two Windows cases (provisioned secrets' DACL owner-only; a seed whose DACL grants
-  Authenticated Users read refused) are owed with it.
+#### Remaining Work
+
+None.
 
 ### Sprint 24.75: Harness scope spellings are one projection pair [Done]
 
@@ -7527,187 +7534,9 @@ groups passed (227 of 227). The full host static gate then passed on 2026-12-04 
 
 None.
 
-### Sprint 24.78: The Windows host daemon runs through the sealed detached launch [Planned]
+### Sprint 24.80: Confirm root cluster cleanup on the live Linux substrate [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`,
-`core/hostbootstrap-core/test/DetachedSpec.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
-`demo/test/CommandsSpec.hs`
-**Production modules**: `HostBootstrap.Detached`, `HostBootstrapDemo.Commands` (2; cap 3)
-**Sprint budget**: one new named contract (the Windows branch of the sealed detached launch, with pid-addressed
-identity and termination); at most 400 production Haskell lines.
-**Substrates**: linux-cpu
-**Contracts checked**: `documents/engineering/accelerator_daemon.md`,
-`documents/architecture/unrepresentable_state.md`
-
-#### Objective
-
-The Windows host accelerator daemon is launched, probed, and stopped with no PowerShell text. Today it runs
-through `hostAcceleratorDaemonPowerShellScript` (a hidden `Start-Process` script), a `Stop-Process` expression,
-and a `Get-CimInstance` script. The reason is that `process` honours `close_fds` on Windows only when all three
-streams are inherited, so `withDetachedChild` cannot launch a Windows child that drops the launcher's captured
-`project up` pipe. This sprint gives `HostBootstrap.Detached` a Windows branch that uses the platform binding the
-interpreter-text rule asks for. With that branch, the Windows lane takes the same sealed launch as the POSIX lane,
-and the identity probe and forced stop are typed operations of the same module.
-
-#### Deliverables
-
-- On Windows, `withDetachedChild` spawns through `CreateProcessW`. Its `STARTUPINFOEXW` carries a
-  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` that names only the null-device standard input and the sink handle, with
-  `bInheritHandles = TRUE` and the flags `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
-  CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT`. The command line comes from `process`'s own
-  `System.Process.Internals.translate` over the executable and arguments, so no quoter is added. The returned
-  handle is wrapped by `System.Process.Internals.mkProcessHandle`, so `detachedChildPid`,
-  `awaitDetachedChild`, and `terminateDetachedChild` serve both platforms. The POSIX branch is unchanged.
-- `HostBootstrap.Detached` exports `DetachedProcessIdentity` (`dpiExecutable :: FilePath`,
-  `dpiCommandLine :: String`) and `detachedProcessIdentity :: Int -> IO (Either String (Maybe
-  DetachedProcessIdentity))`. On Windows the probe calls `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`,
-  `GetExitCodeProcess`, `QueryFullProcessImageNameW`, and `NtQueryInformationProcess` with
-  `ProcessCommandLineInformation`. A pid that `OpenProcess` refuses with `ERROR_INVALID_PARAMETER`, or a process
-  whose exit code is not `STILL_ACTIVE`, yields `Right Nothing`.
-- `HostBootstrap.Detached` exports `terminateDetachedPid :: Int -> IO (Either String ())`. On Windows it calls
-  `OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE)` and `TerminateProcess`, then waits at most 5 seconds with
-  `WaitForSingleObject`. A pid with no running process yields `Right ()`. On POSIX both new operations return a
-  `Left` naming the platform, and the demo's POSIX lane keeps its `Ps` and `Kill` argument vectors.
-- The module Haddock and `detachedProcess`'s Haddock state the Windows branch and the pid-addressed identity
-  and termination, and name no separate Windows host-daemon launch.
-- The demo's Windows lane launches with `hostAcceleratorDaemonLaunch` and `withDetachedChild`, as the POSIX lane
-  does. Its output therefore reaches the retained sink that `finishTracked` quotes, and Haskell writes its pid
-  file through the POSIX lane's path. `startWindowsHostAcceleratorDaemon`, `hostAcceleratorDaemonPowerShellScript`
-  and its export, and the demo's `powerShellQuoteArg` import do not exist.
-- On Windows the stop calls `terminateDetachedPid`, and `hostDaemonProcessRunning` calls
-  `detachedProcessIdentity`. `hostDaemonIdentityMatches` splits into a POSIX matcher over the `ps` output and
-  `hostDaemonIdentityMatchesWindows :: FilePath -> DetachedProcessIdentity -> Bool`. The Windows matcher compares
-  the normalised, case-insensitive executable path, and the command line through the existing four-spelling rule
-  over `hostAcceleratorDaemonArgs`. `Commands.hs` does not import the `PowerShell` `HostTool` constructor.
-
-#### Validation
-
-The sprint closes when these cases exist and pass under `cabal test all` from `core/` and
-`cabal test hostbootstrap-demo-test` from `demo/`, on the linux-cpu host-static gate and on the native
-Windows host-static gate, which runs the Windows branch:
-
-- `DetachedSpec` "a detached child inherits no launcher handle". The test opens a pipe whose write end is
-  inheritable (on Windows a `SECURITY_ATTRIBUTES` with `bInheritHandle = TRUE`, on POSIX an fd without
-  `FD_CLOEXEC`) and launches the linger child. After the test closes its own write end, the read end reaches
-  EOF within 5 seconds while the child's sink keeps growing.
-- `DetachedSpec` "a detached child's identity names its executable and arguments, and a terminated pid has
-  none". On Windows, `detachedProcessIdentity` of the linger child's pid is `Right (Just i)`. Its
-  `dpiExecutable` equals the launch executable under case-insensitive normalisation, and its `dpiCommandLine`
-  contains every launch argument. After `terminateDetachedPid` returns `Right ()`, the probe returns
-  `Right Nothing`. On POSIX both operations return `Left`.
-- `CommandsSpec` "host daemon teardown requires executable identity before a forced stop" splits by platform.
-  Its Windows rows, rewritten over `DetachedProcessIdentity` for `hostDaemonIdentityMatchesWindows`, are:
-  matching executable and command line in both the upper-case and the per-argument-quoted spellings gives
-  `True`; a `project up` command line gives `False`; `notepad.exe` gives `False`; the impostor executable
-  `C:\other\impostor.exe` with a matching command line gives `False`.
-
-The Windows acceptance phase confirms the live launch, readiness, and stop on its own hardware.
-
-#### Remaining Work
-
-Finding 2026-12-08: not started, and it cannot be started honestly on this linux-cpu host. Every deliverable turns on the
-`#if defined(mingw32_HOST_OS)` branch of `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`: the
-`CreateProcessW` launch with its `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, the `OpenProcess`, `GetExitCodeProcess`,
-`QueryFullProcessImageNameW` and `NtQueryInformationProcess` probe, and the `TerminateProcess` stop. This host has no
-Windows GHC or `mingw` toolchain and no `Win32` package, so that code could not be type-checked, let alone run, and the
-sprint's own validation names the native Windows host-static gate. The demo half cannot land first either: routing
-the Windows lane through `withDetachedChild` and deleting `startWindowsHostAcceleratorDaemon` would leave the Windows
-lane with no working launch until the core branch exists, and `hostDaemonIdentityMatchesWindows` takes the core
-`DetachedProcessIdentity`. No core or demo source was changed for this sprint. It needs a native Windows host (the
-Windows acceptance host) for the core branch, `DetachedSpec` and the demo rewrite as one change; because the core branch
-edits a path that Done deferred phases cover, that change also owes the evidence-expiry bookkeeping the standards describe.
-
-- `Detached.hs`: add the Windows `CreateProcessW` branch of `withDetachedChild` with the handle list above.
-  Add `DetachedProcessIdentity`, `detachedProcessIdentity`, and `terminateDetachedPid`, and rewrite the two
-  Haddocks. Add the two `DetachedSpec` cases above.
-- `Commands.hs`: route the Windows lane through `hostAcceleratorDaemonLaunch` and `withDetachedChild`. Replace the
-  `Stop-Process` and `Get-CimInstance` calls with `terminateDetachedPid` and `detachedProcessIdentity`, and split
-  `hostDaemonIdentityMatches` as above. Delete `startWindowsHostAcceleratorDaemon`,
-  `hostAcceleratorDaemonPowerShellScript` and its export (the `Commands.hs` export list and the `CommandsSpec`
-  import), the `PowerShell` import, and the `powerShellQuoteArg` import.
-- `CommandsSpec.hs`: delete "the Windows host daemon launches hidden and tracks its pid" and the case Sprint 24.43
-  adds that the Windows launch script carries each element of `hostAcceleratorDaemonArgs` quoted by
-  `powerShellQuoteArg`. Rewrite the Windows identity rows (including the two Sprint 24.43 adds) over
-  `DetachedProcessIdentity`. A one-line-output row cannot be represented and is dropped.
-
-### Sprint 24.79: The demo module hands no interpreter an argument vector, and core carries no PowerShell quoter [Planned]
-
-**Status**: Planned
-**Implementation**: `demo/test/CommandsSpec.hs`,
-`core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Effect.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`
-**Production modules**: `HostBootstrap.Effect`, `HostBootstrap.Effect.Quote` (2; cap 3)
-**Sprint budget**: no new named contract; deletions only in production Haskell.
-**Substrates**: linux-cpu
-**Contracts checked**: `documents/architecture/build_and_run_model.md`
-
-#### Objective
-
-This sprint closes after Sprints 24.52, 24.53, and 24.78 have rewritten every interpreter call site in
-`HostBootstrapDemo.Commands`, and after Sprint 3.8 removes `HostBootstrap.Effect.Interpreter`'s PowerShell
-reframing of `wsl.exe`. It lands the whole-module guard that keeps interpreter argument vectors out of the demo
-module, and it deletes the core PowerShell quoter, which by then has no consumer.
-
-The guard reads `src/HostBootstrapDemo/Commands.hs` with comments removed and splits it into Haskell lexemes,
-each string literal one token (the rule core's `SourceGuard.haskellTokens` applies, through Prelude `lex`). It
-fails on two kinds of token:
-
-- a string literal whose whole content is one of `bash`, `/bin/bash`, `sh`, `/bin/sh`, `-lc`, `-ec`,
-  `-Command`, `-EncodedCommand`, `powershell`, `powershell.exe`, or `pwsh`;
-- the identifier `PowerShell` or `demoGuestShellArgs`.
-
-Because matching is whole-token, an interpreter word inside a larger literal does not match. That scoping is
-deliberate. `acceleratorDaemonManifest`'s `command: ["/bin/sh", "-c"]` line and its `kubectl get pod`
-restart-count `args` are lines of a Kubernetes manifest literal, which the project container's own `/bin/sh` runs.
-They mirror the container `command` in `demo/chart/templates/deployment.yaml`, through which Sprint 24.37 reads
-the restart count. They are not an argument vector the demo hands the runner, the lift, or a guest route, and
-this guard does not cover them. The guard's claim is limited to argument vectors.
-
-#### Deliverables
-
-- `CommandsSpec` carries the pure predicate `interpreterArgvTokens :: String -> [String]`, which returns the
-  matched tokens of the rule above, and a whole-file case requiring `interpreterArgvTokens` of `Commands.hs` to be
-  `[]`.
-- `powerShellQuoteArg` is deleted from `HostBootstrap.Effect.Quote` (its definition and export), and from
-  `HostBootstrap.Effect`'s re-export (Effect.hs export list) and import (the `HostBootstrap.Effect.Quote`
-  import line).
-- `EffectSpec` lists `powerShellQuoteArg` in `retiredQuoterSpellings`. The case "the PowerShell quoter has
-  exactly one definition site" and the per-character `powerShellQuoteArg` cases that Sprint 3.6 adds are deleted.
-  The PowerShell-quoter guard that Sprint 24.43 widens drops its `Quote.hs` exemption.
-
-#### Validation
-
-The sprint closes when these cases exist and pass in `cabal test hostbootstrap-demo-test` from `demo/` and
-`cabal test all` from `core/`, followed by the host-static gate:
-
-- `interpreterArgvTokens` reports `bash` and `-lc` for the fixture `RawCmd "bash" ["-lc", "x"]`, and reports
-  `PowerShell` and `-Command` for `runTool cfg PowerShell ["-NoProfile", "-Command", "Stop-Process"]`.
-- `interpreterArgvTokens` reports nothing for the manifest fixture
-  `"          command: [\"/bin/sh\", \"-c\"]"` or for the comment `-- RawCmd "bash" ["-lc", "x"]`.
-- The whole-file case over `Commands.hs` reports nothing.
-- `EffectSpec` "no module carries a quoter of its own" passes with `powerShellQuoteArg` in
-  `retiredQuoterSpellings`, and "the PowerShell quoter has exactly one definition site" does not exist.
-
-#### Remaining Work
-
-Progress 2026-12-08: `interpreterArgvTokens` and its fixture cases (the plan's four, plus a block-comment row) exist in
-`demo/test/CommandsSpec.hs` as the case "interpreterArgvTokens reports an interpreter handed an argument vector and
-nothing else", over the lexical helper in `demo/test/SourceGuard.hs`; the demo suite passes 325 of 325. The whole-file
-case, the `Quote.hs`/`Effect.hs` deletion and the `EffectSpec.hs` edits below stay open because they depend on Sprint
-24.78: `Commands.hs` still carries the `PowerShell` identifier and the `-Command` literals of the hidden Windows launch,
-stop and identity scan, so a whole-file case would fail now, and `powerShellQuoteArg` still has those consumers. No core
-source was changed.
-
-- `CommandsSpec.hs`: add the whole-file case above, requiring `interpreterArgvTokens` of `Commands.hs` to be `[]`.
-- `Quote.hs` and `Effect.hs`: delete `powerShellQuoteArg`, its export, its re-export, and its import.
-- `EffectSpec.hs`: delete "the PowerShell quoter has exactly one definition site" and the per-character
-  `powerShellQuoteArg` cases Sprint 3.6 adds. Add `powerShellQuoteArg` to `retiredQuoterSpellings`, and drop the
-  `Quote.hs` exemption from the PowerShell-quoter guard.
-
-### Sprint 24.80: Confirm root cluster cleanup on the live Linux substrate [Active]
-
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `demo/`
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
@@ -7737,12 +7566,35 @@ cluster or container on the guest; the `project up` after it acquired both again
 guest without a virtual machine, container or Kind cluster (Sprint 24.118 records it beside the host static gate legs over the same
 checkout).
 
+2026-12-18 preflight on matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS: the standalone
+documentation check passed for the foundation and demo, the recorded evidence digests for phases 1–23
+matched the checkout, and both Python legs of the host static gate passed. The Python suite passed
+463 cases. The focused `CLISpec` selection passed all three cases for absent chart ownership, corrupt
+chart ownership, and failed-Up cleanup without cluster ownership. The dedicated Linux CPU guest
+started with no nested instances, running containers, or Kind clusters.
+
+2026-12-18, native x86_64 Ubuntu 24.04.5 Linux CPU guest with GHC 9.12.4, Docker 29.1.3, Kind 0.32.0,
+kubectl 1.36.1, and Helm 4.3.1. A disposable copy of the core CLI test component ran three selected
+live fixtures against the same production source. The absent chart case passed: real Helm confirmed its
+release was present before Destroy, the operation recorded `ObservedForeign`, and the repeated Destroy
+opened no new reverse session. The corrupt chart run exited with the expected chart refusal and removed the
+cluster, so it failed the fixture's check that Helm remained observable. The failed-Up run reached a
+ready cluster, returned the injected failure, and removed the cluster before fixture cleanup. Its terminal
+journal assertion failed. The selected run passed one of three cases, and the guest had no remaining
+Kind cluster or container.
+
+The two-case repair selection passed in 82.94 seconds. The fresh confirmation ran from the guest's
+`core/` with
+`HOSTBOOTSTRAP_PHASE24_LIVE=1 cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-option="--pattern=/live owned root cluster/||/live failed root up/"`.
+All three cases passed in 123.35 seconds. The corrupt chart refusal left the Helm release queryable with
+the fixture's cluster retained, and failed Up left a terminal `Released` operation for the cluster under
+its prepared journal session. Kind and Docker reported no remaining fixture cluster or container, and
+Incus reported no nested instance. The repaired fixture ran in the guest copy only. The final composite
+gate remains part of Sprint 24.108.
+
 #### Remaining Work
 
-Three behaviours have no live observation, and the foundation's cases cover them with fake tools only: that absent chart ownership is
-retained, that corrupt ownership is refused, and that a failed `project up` unwinds the cluster it reached without bypassing the prepared
-gate. A `project destroy` that repeats no completed release is observed as an end state, the cluster and registry records `released`
-before and after it, and not as the absence of a release step.
+None.
 
 ### Sprint 24.81: Demo source checks use the demo project [Done]
 
@@ -8203,7 +8055,7 @@ None.
 **Production modules**: `HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Budget.Internal`,
 `HostBootstrap.Ensure.Colima` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. The WSL provider start this sprint first
-named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-planned).
+named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-active).
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
 
@@ -8262,7 +8114,7 @@ No live daemon or virtual machine was used.
 #### Remaining Work
 
 None. The demo's `ensure-docker` and image-build adoption is
-[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active).
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-done).
 
 ### Sprint 24.91: The demo's registry is a managed record with a release and re-acquisition disposition [Done]
 
@@ -8302,8 +8154,8 @@ cases. No live cluster, registry or provider was used.
 
 #### Remaining Work
 
-None. The live matrix, its second `project up` and its destroy are owed by
-[Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+None. [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-done) records the
+live registry acquisition, migration, and release. The full matrix is part of the phase gate.
 
 ### Sprint 24.92: The Harness codec refuses another run's config [Done]
 
@@ -8337,16 +8189,115 @@ also refuses another run's name, under `cabal test hostbootstrap-demo-test` from
 
 None.
 
-### Sprint 24.93: A WSL provider start settles the global wall through the provider wall reservation [Planned]
+### Sprint 24.93a: Reobserve and fence the WSL wall epoch across invocations [Done]
 
-**Status**: Planned
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Host.hs`,
+`core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`
+**Production modules**: `HostBootstrap.Wsl2.GlobalWall.Host` (1; cap 3)
+**Sprint budget**: one durable wall epoch contract; at most 100 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/wsl2.md`
+
+#### Objective
+
+Give the prepared provider adapter a read of the wall's own durable epoch and a conditional restore that
+checks the same epoch inside the wall's exclusive entry. Preserve the current user's wall APIs and
+report whether an apply found that the exact wall was already in place.
+
+#### Deliverables
+
+- The same durable receipt checks owner, managed spec, reservation and receipt before returning an epoch.
+- A release that observed an older wall cannot restore a newer acquisition of the same request.
+- A repeated apply observes the managed file and distinguishes existing exact bytes from a new acquisition.
+
+#### Validation
+
+On 2026-12-19, `cabal test --offline hostbootstrap-core-test --test-show-details=direct` from `core/`,
+selected to `WslGlobalWallHostSpec`, passed all 70 cases in 12.32 seconds on x86_64 Ubuntu 24.04.5
+with GHC 9.12.4 and Cabal 3.16.1.0. The final selection also included the sealed export inventory and
+passed all 71 cases in 12.87 seconds. The real temporary wall retained the same bytes and active epoch
+on a foreign-owner, incompatible-spec, or stale-epoch observation. The successor epoch could restore
+the original absence. The second apply preserved the epoch and reported the wall already exact.
+
+Fourmolu passed for the driver and its wall spec, HLint passed for the production module, and the
+standalone documentation gate passed. All 23 Done deferred-phase digests still match.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.93b: Validate and settle the exact prepared WSL wall call [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`,
+`core/hostbootstrap-core/test/BudgetSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`, `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
+**Production modules**: `HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Budget.Internal`,
+`HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
+**Sprint budget**: one prepared wall settlement contract; at most 200 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/resource_budgeting.md`
+
+#### Objective
+
+Check the complete reservation lineage and immutable WSL budget before entering the wall. Convert the
+native wall observation to a settlement permit, carrying the wall epoch and journal fence independently.
+
+#### Deliverables
+
+- The backend settlement path compares every reservation coordinate to the same prepared gate and
+  compares the entire resource budget, including storage even when the managed file bytes are identical.
+- The applied observation yields the opaque WSL lease and its exact wall epoch through the existing settlement.
+- A portable case proves the complete preparation, refusal, acquisition and observation over a real temporary
+  wall location. Sprint 24.93 places the boundary inside the provider's native transaction.
+
+#### Validation
+
+On 2026-12-19 the focused core selection passed 19 cases in 12.19 seconds on native x86_64 Ubuntu 24.04.5
+with GHC 9.12.4 and Cabal 3.16.1.0. It included the prepared WSL wall, the Windows platform-boundary
+cases, the private provider-wall settlement controls and the sealed export inventory. The prepared case
+used a real temporary file and protected store. Changing the gate's plan or provider operation, or changing
+only the budget's storage ceiling, left the callback uninvoked and the file byte-identical. The exact call
+used journal fence 27 and observed the distinct native wall epoch. Its repeat was unchanged, and the
+epoch-checked restore reproduced the original bytes.
+
+The same case detected the compiled adverse candidate in 0.51 seconds. In an isolated copy, the checked
+source `c6f51698fccd65478046d531b7d5b7722b0b723a8b27ae5224a3e5f2e006badb` was changed to
+`ff4fcf6c112ca6b921aee58b027b75f2690f95d5dac87859aefce241769d11e6` by omitting the complete budget
+comparison and keeping the rendered body comparison. The case failed on the expected pre-effect refusal:
+the candidate admitted the wrong storage ceiling whose rendered wall bytes were identical. The isolated
+source was restored and its bytes matched the working candidate. A second compiled candidate
+`981e6bfc5af87f24506145a6e06cac77925957a434e4b92e2c51c43f40017db4` removed the pre-effect gate check
+and kept the settlement check. The case failed in 0.40 seconds because the callback had run before that
+later refusal. After restoring the exact source, the same case passed in 0.43 seconds in the isolated copy.
+
+After the import guard repair, the same case passed in 0.75 seconds on source
+`701f5a43f06cefb8f353da23b656b3ee89e4d20a6ad123d490eeb9c90c0a3a3b`. Both controls detected their
+intended change again: the incomplete budget check `1eb63f556f2e9cd8514993dd20e0f1e957900814f4c284bdd1aaaa7aa6726203`
+accepted the storage mismatch in 0.72 seconds, and the late gate check
+`4eb4e77ca296631335a5ad8300e6d32bffd940fd53e0b078c37d4d3a3c0737cb` called the writer despite refusing
+settlement in 0.67 seconds. The restored source passed the exact case in 0.67 seconds.
+
+The repaired candidate passed the complete core suite, 6,333 of 6,333 cases in 4,077.66 seconds, in the
+cluster lifecycle phase gate. That gate also passed its isolated control and its live cluster case.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.93: A WSL provider start settles the global wall through the provider wall reservation [Active]
+
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`, `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
 **Production modules**: a new WSL wall adapter module, `HostBootstrap.Substrate.Provider.Reconcile`,
 `HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split before implementation if either cap
 would be exceeded.
-**Substrates**: windows
+**Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
@@ -8372,9 +8323,12 @@ on its own hardware.
 
 #### Remaining Work
 
-- Everything above; nothing is implemented. The adapter lands with its caller ([the rationale](rationale.md)), and that
-  caller is held by the finding in
-  [Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned).
+- The completed [wall settlement](#sprint-2493b-validate-and-settle-the-exact-prepared-wsl-wall-call-done)
+  checks the exact prepared reservation and observes wall bytes. Place it inside the native provider transaction and
+  land the caller with [Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned).
+- [Sprint 17.77](phase-17-recursive-lifecycle-command.md#sprint-1777-journal-provider-reachability-before-reverse-descent-done)
+  provides the prepared root Destroy reachability call. The WSL adapter still owns its wall observation,
+  settlement, and recovery.
 - Correction, 2026-12-10: only the live wall needs Windows. `HostBootstrap.Wsl2.GlobalWall.Host` and
   `HostBootstrap.Wsl2.GlobalWall.Location` have no platform conditional, `applyGlobalWall` and `restoreGlobalWall` take the
   ownership row and a temporary location, and `Windows.hs` guards only `windowsGlobalWallSupported`. An adapter written
@@ -8568,12 +8522,12 @@ pin follows the new predecessor argument. `cabal test hostbootstrap-demo-test` f
 
 #### Remaining Work
 
-None. The two dispatch sites have no test that drives them with a registry record; that
-run belongs to [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+None. [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-done) records the
+live release over the retained registry bundle.
 
-### Sprint 24.99: The demo adopts the managed registry record [Active]
+### Sprint 24.99: The demo adopts the managed registry record [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `demo/test/CommandsSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Cluster.Backend` and the one-line migration
@@ -8586,6 +8540,8 @@ admission in `HostBootstrap.Lifecycle.Mode` (3; cap 3)
 
 `deploy-registry` acquires a managed registry record and `push-image` reads the carried handle through
 `awaitManagedPlanReady`, without `project destroy` newly refusing ([the rationale](rationale.md)).
+The [NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md) observes the Direct chain's registry
+on its native substrate. The worked demo qualifies the VM chain on `linux-cpu`.
 
 #### Deliverables
 
@@ -8623,16 +8579,284 @@ the registry record `released`, and the `project up` after `destroy` exited 0 wi
 closing `project destroy` released it. That is the first `project up` after a `destroy` in these records that reached an
 exit status.
 
+2026-12-18, native x86_64 Ubuntu 24.04.5. Three focused core registry cases passed in 17.41 seconds,
+including the routed acquisition and reuse and the recovered batch with fixture tools. A separate
+temporary test of the actual release adapter on the dedicated Linux CPU guest passed in 50.88 seconds
+using real Kind, Docker, and kubectl. The retained plan named a provider-side state directory different
+from the executing frame's directory. An existing provider-side directory without a kubeconfig yielded
+a refusal, and kubectl still listed the Deployment. With the provider-side directory absent, the adapter
+used the executing frame's state and removed the Deployment. Kubectl then confirmed the Deployment was
+absent while the same cluster still answered `/readyz`. The fixture released its cluster and the guest
+had no remaining Kind cluster, container, or nested instance. This run exercised the path selection and
+deletion with real tools through the core adapter. The Production migration is still owed.
+
+On the same guest, `poetry run hostbootstrap run --project-root demo project init` exited 0 after the
+cold demo build. The ensuing `project up` ran from 17:03:07 to 19:17:39 UTC and exited 0. It
+provisioned the owned Incus VM, compiled the binary there, and built the derived image from published
+CPU/amd64 base `sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08`.
+The registry accepted project manifest `sha256:44edc6d6c8330f84e88b6688b24a7bc72c5dbf9aab4ec9d19fdce2e54430ff27`.
+The web endpoint answered and the in-cluster accelerator daemon reached Ready.
+
+On matt-caledon-desktop, `cabal build all` and `cabal test hostbootstrap-demo-test` from `demo/` exited 0.
+The demo suite passed all 406 cases in 52.25 seconds under GHC 9.12.4. The native demo test included
+the registry acquisition and carried readiness assertions.
+The native demo executable's `check-code` then exited 0 with the configured source root set to the
+demo directory. Source inventory, fourmolu 0.19.0.1, hlint 3.10, readability over 28 inputs, and the
+warning-clean build with tests and benchmarks enabled all completed.
+
+`cabal test all` from `core/` exited 0 on the native host with the inherited open-file soft limit of
+524,288. The test binary built before the new registry migration case ran 6,324 cases in 4,908.36
+seconds. The aggregate also passed the core-prefix and source-inventory controls. The opt-in live
+provider component reported that its confirmation was absent.
+`cabal test all` from `demo/` reported Pass for the demo and core suites, the provider component,
+and both quality controls. `poetry run python -m hostbootstrap.check_code` passed Ruff, Black,
+and mypy, and `poetry run python -m hostbootstrap.test_all -q` passed all 463 cases.
+
+An isolated process-transport fixture refused migration with `resource record set membership differs
+from the snapshot` when its plan included reverse steps that produced no resource record. Restricting
+that fixture's membership to its recorded cluster and registry allowed the migrated Up to exit 0 and
+the registry record to remain owned. The subsequent fixture Destroy refused its custom cluster reverse
+adapter. Separately, the real Incus Production snapshot lists 13 members, including `core:build-pb`,
+`core:build-image`, and `core:context-init`. The finished deployment held separate records for the VM,
+source share, guest alias, cluster, and registry, plus the preserved Docker daemon record.
+
+At 19:17:55 UTC the same public `project up` loaded a configuration whose only edit was the demo
+message, changing its SHA-256 from `291b7f924fea29e3efb626e22bc4bc38c202414804b8fa69ecf1bd88ff29b62c`
+to `8f64014dfa4e51340925903e9b7e8127a5f5ee1121a47c555f74025385608626`. It exited 1 at 19:18:01 UTC
+with `resource record set membership differs from the snapshot`. The registry remained `owned` with
+generation `1884941871742977` and resource version `1`. Kubernetes reported the same deployment UID
+`efc27c8c-13f9-407c-9fc8-325afa7a92a9` and one ready replica before and after the refused migration.
+After restoring the original config byte for byte, `project destroy` exited 0 in 26 seconds and left
+the registry, cluster, guest alias, share, and provider records released. The dedicated guest had no
+nested instance, no Docker container and no Kind cluster after cleanup. The reusable snapshot
+membership work belongs to the [recovery and migration phase](phase-18-recovery-and-migration.md).
+
+In a disposable copy on the same guest, the Linux CPU plan used explicit membership for work
+contained by the provider or cluster. The focused `CommandsSpec` case passed with exactly five
+members: `core:deploy-vm`, `core:copy-source`, the projected guest alias, `core:deploy-kind`, and
+`project:deploy-registry`. The normal VM, alias and share reverse callbacks remained in the plan.
+The Incus Production plan declares native reverse for the provider and its share and alias.
+Sprint 18.35's simulated Incus fixture checked that Down retains those dependent records and
+Destroy releases them after the provider settles. The live migration and reverse remain due here.
+
+The registered case "Production migration retains and releases its hosted registry record" in
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs` passed on the Linux CPU guest. It seeds a
+complete retained set for the provider, cluster, and registry, changes the Production configuration
+through the same public Up entry, checks the registry record survives the migration, and proves Destroy
+releases it. The selected assertion and the existing 49-case process-transport inventory check both
+passed in 7.28 seconds. The provider, Kind, Docker, and kubectl in this process fixture are simulated.
+
+On 2026-12-19 UTC the current candidate's `project destroy` accepted the retained version-11
+plan and exited 0. An unchanged `project up` at 02:35 UTC exited 1 in snapshot persistence.
+Revision 1 proposed digest `9cbf93d03abf879c:6e741c45e6bdec07d54d9a704f9ae3b96a091bfc1088482e243b336c2ed19a4b`
+against retained `9cbf93d03abf879c:7016aae6608418dba917880b059b80fb3df6e2e84295c05532e8fe7baa8cd7f4`.
+The configuration digest was unchanged and the nested Incus inventory was empty. The protected
+lease was unbound after the refusal and the version-11 snapshot remained available for a retry.
+[Sprint 18.36](phase-18-recovery-and-migration.md#sprint-1836-re-arm-the-installed-production-encoding-after-teardown-done)
+owns the reusable re-arm path.
+
+At 04:18:51 UTC on 2026-12-19 the public Production sequence began with `project init` in a
+separate empty project root on the dedicated CPU guest. The 1,592 source files matched the working
+checkout before Poetry installation and generated state. The source aggregate SHA-256 was
+`129bf5d6f2098a9d963c7944c615c59992d348d53c7cea9bc608318847dc5187`. The guest had 10 CPUs, 23 GiB
+of RAM, nested KVM, no visible NVIDIA device or driver, and an empty nested Incus inventory. It used
+Docker 29.1.3, Kind 0.32.0, kubectl 1.36.1, and Helm 4.3.1. The earlier version-11 authority store
+remains in its own test checkout.
+
+`project init` exited 0 and generated config SHA-256
+`b10ccbafab125d1714993c58727ca0b88124c419064b29b86c6a69274c8d38a8`. The first `project up` began
+at 05:03:49 UTC. Its protected snapshot
+`9cbf93d03abf879c:ed011171200b44187b256fe127dca3cfd363daffac7c8bf8f927b5c939b68365` uses version 13
+and lists exactly the provider, source share, projected guest alias, Kind cluster, and registry.
+The first protected resource observation found the Incus provider `owned` at generation 1 and
+resource version 2.
+
+The first Up pulled the published CPU amd64 base at
+`sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08`. By 06:04 UTC it exited 1
+when `build-image` required Git metadata for the working-tree source inventory. The provider and
+preserved Docker daemon records remained owned and the nested VM was still running. The disposable
+checkout now carries the source checkout's index and object metadata, with matching HEAD
+`c29552553b41554f205432ebc325df248683426d` and matching tracked and untracked file rosters. The
+unchanged-config public Up retry started at 06:05:05 UTC against the retained authority store.
+It refused the consumed forward invocation. The runbook's failed-Up reverse continuation applies;
+the same generated config remains in place for the public `project destroy`.
+
+`project destroy` started at 06:05:47 UTC and exited 1. The retained VM was reachable, but the next
+reverse descent attempted to launch `hostbootstrap-demo:local` before that project image had ever
+been built. Docker's pull fallback for the missing local image failed. The reverse handoff ended
+with a truncated child message and reported unsettled work through `core:deploy-vm`. This trial
+reproduced the missing-image reverse failure recorded in [Sprint 24.46](#sprint-2446-the-consumers-provider-opens-on-every-lane-it-stops-done).
+
+At 06:10:18 UTC the operator cleanup completed on the dedicated CPU guest. The sole VM matched
+the claim and stable UUID in its protected Incus provider record, had only its generated root disk,
+and had no Docker containers. After a stop and second claim and UUID check, the exact disposable
+instance was deleted. The Incus inventory was empty. The two original stores were retained in
+`/home/matt/hostbootstrap-phase24-20261219-registry-failed-up`. This reset is test setup. The successful
+run still owes the public reverse evidence. The retry sequence began by running the image builder's
+same source inventory against the repaired checkout before creating a provider.
+
+The source inventory passed over 13 executable and 27 test inputs and emitted manifest SHA-256
+`55a631aaef2ef7ba40275cf083d35c4f76260ec0a1433be85e68b54225249c7e`. `project init --force` exited 0
+and reproduced the earlier config digest. The new `project up` began at 06:11:45 UTC on the
+empty authority and provider stores.
+
+The native demo preflight passed fourmolu on `app`, `src`, and `test`, HLint on `app` and `src`, and
+the demo readability check over 28 inputs. The image still runs its own `check-code` route.
+
+At 07:15 UTC the fresh VM had pulled the same published CPU amd64 digest, and BuildKit was running
+the demo's in-image `check-code`. The running HLint process was visible in the nested VM. This run
+passed source inventory and reached image construction, the stage the previous trial had refused.
+
+By 07:57 UTC BuildKit run `oe8htbnt7iptg2ebrrsoyn7lq` had completed in 42 minutes 9 seconds. Its
+in-image `check-code` step passed source verification, fourmolu, HLint, readability over 28 inputs,
+and the warning-clean Cabal build in 2,409.8 seconds. The nested Docker engine listed
+`hostbootstrap-demo:local` at `sha256:e0562343fd4cf5f55f1766f2e62ce620f1c04cc60a4a3eddc9ace60150fd38be`.
+The provider, source share, and projected alias records were all `owned` at generation 1, and the
+project container was running.
+
+At 08:01 UTC the Kind cluster and registry records were `owned`. The registry's child plan digest
+was `9cbf93d03abf879c:4197a241bd70730299021302540b2ef21963a4630381b8fbd54193afdb938834` and its
+payload SHA-256 was `805012527d0282999bf56e9b9d01d802d7cdccd0b5e414a1be5033bffb68ff8a`, at
+generation `1884990639964161` and resource version `1`. Kubernetes reported Deployment UID
+`bb6ea3af-83c7-4108-bfd3-9d0628771342` with one ready replica. These are the predecessor observations
+for the config-changing Up.
+
+Production Up exited 0 at 08:09:15 UTC after 1 hour 57 minutes 30 seconds. The private registry
+reported the pushed digest `sha256:e0562343fd4cf5f55f1766f2e62ce620f1c04cc60a4a3eddc9ace60150fd38be`.
+The command reported a reachable web service and a successful in-cluster accelerator daemon rollout.
+The protected resources and ready registry Deployment matched the earlier observations after Up exited.
+
+At 08:09:37 UTC the next Up changed only the demo message, taking the config from SHA-256
+`b10ccbafab125d1714993c58727ca0b88124c419064b29b86c6a69274c8d38a8` to
+`e2f993f3b5ef6157672315d7e643bd665238c630397e8ee98340e1d0b1fd0ad0`. Up exited 1 on the capacity
+guard: 12 GiB of available memory in the dedicated guest was below the 10 GiB budget plus 4 GiB
+reserve. The protected migration record said `completed` and the lease said `migrated`. The six
+resource records were byte-identical to the predecessor observations, and the registry Deployment UID
+and ready replica count were unchanged. The workstation had about 31 GiB available before raising
+the dedicated outer guest's memory allocation from 24 to 32 GiB.
+
+The dedicated guest restarted with the new allocation at 08:12:20 UTC. Its first Incus daemon
+startup stopped during `waitready`; restarting that service restored the nested VM. At 08:17:03 UTC
+the same Kind container and registry Deployment were ready again. The exact registry payload, UID,
+and ready replica count still matched the predecessor. The guest then measured 29,484,160 KiB
+available. The same-candidate Up at 08:17:33 UTC exited 1 because its forward invocation had already
+been consumed. The public reverse runs against that retained migrated revision.
+
+The public Down at 08:18:08 UTC exited 1 at `release retained cluster`, reporting a different
+claim or node set. Read-only checks found that the protected claim matched the original child
+plan, and its bound Docker container ID matched the same running control plane. The separate
+`cluster.hostbootstrap-demo...exposure` record was present in the same protected store. The node
+verifier included that key in its node set. Both the cluster and registry remained owned and the
+registry still had the same UID and one ready replica.
+[Sprint 16.124](phase-16-cluster-lifecycle-and-cordoning.md#sprint-16124-recover-a-kind-cluster-with-an-owned-exposure-relay-done)
+owns the fix. [Sprint 18.37](phase-18-recovery-and-migration.md#sprint-1837-validate-migration-reverse-with-a-retained-kind-exposure-done)
+qualifies its use in migration reverse.
+
+After both lower phases closed, a new Linux CPU checkout was prepared at
+`/home/matt/hostbootstrap-phase24-20261219-registry-confirmation` at 14:29:43–14:29:45 UTC on
+2026-12-19. All 1,592 authored files matched the workstation checkout, with aggregate SHA-256
+`c064c150c325e64b0bb86ae45e21f7d604910ed9539cb6f1dee2b50809670871`. The guest had the same Git
+revision and inventory from the start of the run. The earlier fixture still reported its original
+registry Deployment UID, one ready replica, and the same protected registry payload. Its nested
+VM UUID `92dd3fda-9518-46cd-b24c-ac8720f5aea2` and owner claim matched the retained provider record.
+The VM's only added disk mapped that fixture's own `demo/.data` to the same guest path.
+The new checkout's source inventory passed with 13 executable inputs and 27 test inputs. The
+inventory SHA-256 was `55a631aaef2ef7ba40275cf083d35c4f76260ec0a1433be85e68b54225249c7e`.
+On the workstation, the rebuilt demo package passed the two exact cases for the Linux CPU plan's
+record membership and the image push's registry readiness receipt in 0.06 seconds. Demo
+`fourmolu --mode check app src test` and `hlint app src` also passed.
+
+The public `project init` in the fresh checkout built the host-native executable and exited 0
+at 15:08:23 UTC. The default config's SHA-256 was
+`e81280f8692b53a525a0c7274138f1b2d26bed55c34bc5dcfc97227f5a1d8282`. The fresh Production authority
+store was absent. At 15:08:48–15:09:00 UTC, after verifying the previous fixture's still-running
+registry and exact VM ownership, the dedicated guest stopped its non-ephemeral test VM and renamed
+it locally to `hostbootstrap-phase24-registry-retained-20261219`. Its UUID, source-share mapping,
+and all 91 checked protected records matched before and after. The new public Production Up started
+at 15:09:10 UTC with the default managed VM name free and 31,913,308 KiB available in the 32 GiB guest.
+Its root snapshot `9cbf93d03abf879c:41aa8ff0487ad5ababc10d8ccd4df2465aeb2704d2801e1371b86ed8fbc98a95`
+used version 13 and declared exactly the VM, share, projected alias, Kind cluster, and registry as
+recovery members. The new provider record was observed owned and running at generation 1, version 3.
+The new nested guest had UUID `d1eac478-c2f3-4c92-9643-9fc9980bf83c`. Its image build pulled the
+published CPU amd64 base at `sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08`.
+At 15:52:51 UTC, BuildKit run `vj444as1v2japun9e308nlp72` was building the derived image in that guest.
+The build completed in 28 minutes 2 seconds and ran the in-image source verification, Fourmolu,
+HLint, readability check, and Cabal `-Werror` build. The local image ID was
+`sha256:57d13a6450203b2a0bfbc2840d78f9f8f2346d681deaea76325c5f33fad16b2f`.
+The new Kind control plane and exposure relay were running. The child plan's registry record was
+owned at generation `1885022364631041`, version `1`, and payload SHA-256
+`111d5e312ea789c589c68f96f71bc3505e4fd71b01561bc1fd858647534dfe28`. The complete protected record
+SHA-256 was `8fc0ea6111aea9c16a9483abed58833286d635dac01ccc0e52db2e8743f4bcea`. The new Deployment
+reported UID `07baa593-1bf4-4cf9-8b65-ba74ee4cb3a2` and one ready replica.
+
+The public Production Up exited 0 at 16:32:54 UTC after 1 hour 23 minutes 44 seconds. It pushed the
+same image digest to the private registry, observed a reachable web service, and completed the
+accelerator daemon rollout. All six owned resource bundles, the complete protected registry bytes,
+and the ready Deployment were confirmed before changing the config.
+
+The config-changing Up at 16:33:15 UTC changed only the message, from config SHA-256
+`e81280f8692b53a525a0c7274138f1b2d26bed55c34bc5dcfc97227f5a1d8282` to
+`260c6c8a7dfb83b5f588013dc5a3d271db9c988dda72259d5f5d5bafb6d43483`. It had 21,263,192 KiB
+available. The lease recorded `migrated` and the migration recorded `completed`. All six resource
+bundles, the entire protected registry file, and the same Deployment UID with one ready replica
+matched the predecessor. The subsequent forward capacity check reported 39 GiB available to satisfy
+an 80 GiB storage budget and exited 1 at 16:33:20 UTC. The migration and its retained resources remain
+available to the public reverse path.
+
+The migrated `project down` ran from 16:34:15 to 16:34:28 UTC and exited 0. Before Down the guest
+held the bound control-plane container `ab96e2fca932f4775919a3f2930b4c0417bfb532e406982d0abf7524141ae679`
+and the recorded relay `f40f8d1a8c1492802691d4c02807b33f7953b2f1d52eec73e27b5519a4cef981`.
+After Down only the routed cleanup fence remained in the cluster's protected entries. The exact
+Kind and registry bundles recorded `released` and the same provider UUID read `STOPPED`. The provider,
+share, alias and daemon bundles were still owned, as required for Down.
+
+The migrated `project destroy` ran from 16:34:50 to 16:34:54 UTC and exited 0. All five declared
+members were `released`. The registry retained its source plan, generation, version, and adapter,
+and its released payload SHA-256 was `1de8904bf9568f6a9e6853939771ec08305f4cea2b1e5c73d08f27cd34df7c9c`.
+The exact provider instance and storage volume were absent, the provider and share origin records
+were gone, and the durable source directory was present. The separate Docker daemon was active and
+its protected bundle remained byte-identical. The earlier renamed fixture remained stopped.
+
 #### Remaining Work
 
-- A Production migration over a store that holds a registry record from before this sprint has no live observation,
-  and no record here covers the Direct chain's registry
-  ([Sprint 24.103](#sprint-24103-the-direct-chains-registry-is-a-managed-record-done)).
-- The VM chains' release from the container's view of the cluster state
-  ([Sprint 24.104](#sprint-24104-a-registry-release-reads-the-executing-frames-cluster-state-done)) has no live
-  observation that tells the change from its absence. The 2026-12-16 runs left the registry record `released` after
-  `project down` and after `project destroy`, as the 2026-12-14 runs did before that change, and the runs' output does not
-  show the Deployment's deletion.
+None.
+
+### Sprint 24.99a: Linux CPU Production declares exact recovery membership [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Sprint budget**: one consumer adoption and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Declare the Linux CPU Production stack's VM, share, projected alias, cluster and registry as the
+exact durable set for recovery. Keep the normal reverse callbacks for an installed revision's
+ordinary lifecycle.
+
+#### Deliverables
+
+- Declare the build, delivery, endpoint checks and cluster-contained workload actions without
+  independent resource records. Select native reverse on the Incus provider and source share.
+- Exercise the declared members and native adapter sites through the demo's authored plan builder.
+
+#### Validation
+
+Run the focused Linux CPU plan case and the demo source checks. The live Production migration and
+release belong to the registry confirmation in Sprint 24.99.
+
+On 2026-12-18, fourmolu 0.19.0.1 passed on both changed demo sources and HLint 3.10 passed on the
+production module. The copied Linux CPU candidate matched all 1,592 source files from the working
+tree, with aggregate SHA-256 `3607a285c8fc3c576c2414ea0bce05af6c6df2dcb105f64dadfb1fbd648eb1c2`.
+The dedicated Linux CPU guest passed both focused demo cases in 0.10 seconds. The authored plan
+declared the expected five records and the two native provider adapter sites. The image push case
+also passed its registry readiness receipt assertion.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 24.100: A cluster release carries the records of what the cluster hosted [Done]
 
@@ -8668,12 +8892,12 @@ or its cluster is gone" asserts the hosted set. No case drives the live service'
 
 #### Remaining Work
 
-None. The end-to-end run through the live service is owed by
-[Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+None. [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-done) records the
+live Kind and registry release.
 
-### Sprint 24.101: The demo's Docker install and image build use the managed daemon [Active]
+### Sprint 24.101: The demo's Docker install and image build use the managed daemon [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/DockerDaemon.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
@@ -8796,9 +9020,23 @@ ownership record, and left the provider, share, guest alias, cluster and registr
 container or Kind cluster. Before the replacement, a second `project down` on the project that was already down exited 0 after three
 seconds and wrote no record (115 records before and after).
 
+On 2026-12-19 UTC the dedicated Linux CPU KVM guest's real `docker.service` had three distinct
+systemd invocation IDs and monotonically increasing activation markers. With the guest idle,
+the first restart reported 16:38:44 UTC (`1797698324`). The guest clock was moved back ten minutes,
+and a later restart reported 16:28:44 UTC (`1797697724`). After restoring the guest clock and NTP,
+the next restart reported 16:38:45 UTC (`1797698325`). The guest and workstation clocks agreed
+afterward, NTP reported synchronized, and the guest's Docker service was active with no containers.
+
+The compiled daemon parser read those exact `systemctl` outputs. The production settlement code,
+exercised against a fresh protected scratch store, accepted the first start, refused the backdated
+successor with `resource settlement conflicts with its predecessor`, and preserved the predecessor's
+bytes and store version. It then accepted the correctly ordered restart and advanced the store version.
+Sprint 24.99 also observed the preserved daemon bundle byte-identical through both migrated reverse
+commands on the worked demo.
+
 #### Remaining Work
 
-- A guest whose clock gives a later daemon an earlier start would refuse the successor; no run has observed one.
+None.
 
 ### Sprint 24.102: A node's own released record is no grant prerequisite [Done]
 
@@ -8828,7 +9066,7 @@ The first `project up` after a `destroy` was refused at the first child node who
 acquired again over one store" was refused with "rooted probe prerequisite: resource is released" before the change and
 passes with it. "a released prerequisite refuses the next grant and failed-Up cleanup refuses the foreign release"
 still passes. The full core run is the one recorded in
-[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active). No live provider or cluster was used.
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-done). No live provider or cluster was used.
 
 #### Remaining Work
 
@@ -8874,7 +9112,8 @@ No live cluster, registry or provider was used.
 
 #### Remaining Work
 
-None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+None. [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-done) records the
+live registry observation.
 
 ### Sprint 24.104: A registry release reads the executing frame's cluster state [Done]
 
@@ -8919,7 +9158,8 @@ failure. `poetry run python -m hostbootstrap.check_code` passed and `poetry run 
 
 #### Remaining Work
 
-None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+None. [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-done) records the
+live registry release.
 
 ### Sprint 24.105: Explicit consumer and outer-checkout roots [Done]
 
@@ -9157,7 +9397,7 @@ Run the demo docs, mandatory static gates and the configured matrix. Reconcile e
 
 #### Remaining Work
 
-Run the gates that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts. The campaign also owes what the closed sprints of this batch could not observe without a cluster and a browser: the supervisor's container calls, the equality of the pod's own executable digest with the image's copy, the image build's first check-code, and the first regeneration of the bridge, bundle and binary from authored inputs. It records the three browser listings and the capture's version again whenever the published base's Playwright differs from the 1.66.0 they carry.
+Run the `worked-demo` gate that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts. The campaign also owes what the closed sprints of this batch could not observe without a cluster and a browser: the supervisor's container calls, the equality of the pod's own executable digest with the image's copy, the image build's first check-code, and the first regeneration of the bridge, bundle and binary from authored inputs. It records the three browser listings and the capture's version again whenever the published base's Playwright differs from the 1.66.0 they carry.
 The first receipts per engine and per variant from the TypeScript journeys were printed by the interim run that Sprint 24.118 records.
 
 ### Sprint 24.109: Declare the demo's phase gates [Done]
@@ -9308,7 +9548,7 @@ Final gate. On 2026-12-16 the unfiltered `cabal test all` from `core/` in the de
 None.
 
 The live observation of `up`, `down`, `up`, `down`, `destroy` is owed by
-[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active).
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-done).
 
 Three bounded limits stand and are not fixed here.
 
@@ -9425,7 +9665,7 @@ Final gate. On 2026-12-16 the unfiltered `cabal test all` from `core/` in the de
 None.
 
 The live confirmation was made with
-[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active) on 2026-12-17. No
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-done) on 2026-12-17. No
 product verb provokes a refusal before the effect on its own, so an edit of the retained VM's owner claim made a
 `project up` after a `project down` refuse at the provider node, and the `project down` that followed was refused at the
 kind-cluster node because its record already read released. The store then held that node's operation at
@@ -9538,7 +9778,7 @@ structural work of Sprints 24.112 and 24.114, and the case stands in `demo/test/
 None.
 
 The live observation of `up`, `down`, `up`, `down`, `destroy` over the correction belongs to
-[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active), which owns the live
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-done), which owns the live
 observation of the first `up` after a `down`.
 
 ### Sprint 24.114: The command module's probes, provisioning and reverse children, and the configuration and server summaries [Done]
@@ -9850,35 +10090,24 @@ pass ; covers 0b27634921cf2e486ef70fcefcc27943206f30197760b685a60ec81d247f80e7
 ## Remaining Work
 
 - Sprint 24.68: the demo's WSL global wall applied and released through the provider wall reservation and
-  settlement, with Sprint 24.93. Held on a core decision: the `project destroy` descent re-applies the wall from a
-  reverse effect that has no gate to reserve with.
-- Sprint 24.74: the Windows protected owner-only DACL on new installed signing seeds and the refusal of a retained
-  seed with a wider DACL (needs a Windows host).
-- Sprint 24.78: the Windows host daemon launched, probed, and stopped through a Windows branch of
-  `HostBootstrap.Detached`, with no PowerShell text in the demo.
-- Sprint 24.79: the whole-module interpreter-argv guard over `Commands.hs`, scoped to argument vectors, and
-  the core `powerShellQuoteArg` deleted.
-- Sprint 24.80: the live observation of absent chart ownership retained, of corrupt ownership refused, and of a failed `project up`
-  that unwinds the cluster it reached.
-- Sprint 24.93: the core WSL provider start and the lease recovery its release needs. It lands with Sprint 24.68; only
-  its live observation needs Windows.
-- Sprint 24.99: the live observation of a Production migration over a registry record, of the Direct chain's registry,
-  and of the VM chains' release that tells its change from its absence.
-- Sprint 24.101: the live observation of a guest whose clock gives a later daemon an earlier start.
+  settlement, with Sprint 24.93. The recursive lifecycle now provides the durable prepare for the `project destroy` descent.
+- Sprint 24.93: the core WSL provider start and the lease recovery its release needs, written and tested over a temporary
+  wall location on linux-cpu. It lands with Sprint 24.68.
 - Open finding, observed 2026-12-12 on linux-cpu and not yet assigned a sprint: a Harness bring-up that fails part
   way leaves the run's store unrecoverable. The reverse descent enters a frame whose binary or image was never
   built and reports unsettled work, mode close then refuses, and every later `test run` refuses with
   `resource record set membership differs from the snapshot`, because recovery requires a record for every plan
   member. Removing the guest VM and the demo's state was the only way to run again.
 - Open finding, observed 2026-12-16 and reproduced 2026-12-17 on linux-cpu, not yet assigned a sprint: after a `project down`,
-  a refused `project up` is recovered by `project destroy` run first, and the recovery the demo runbook names, `project down` or
-  `project destroy`, wedges the project when `down` comes first. The retried `up` is refused as “already been consumed”,
+  a refused `project up` is recovered by `project destroy` run first. Running `project down` first wedges the
+  project. The retried `up` is refused as “already been consumed”,
   because a forward reservation is single-use (2026-12-16). A `down` finds the VM that the earlier `down` stopped and cannot
   enter it, and leaves a durable reverse-root intent. A further `down`, with the VM started by hand and the claim restored, is
   refused at the kind-cluster node, whose record the earlier `down` had already released (“release predecessor is not owned”),
   and each refusal adds 18 to 20 records. `destroy` is refused because that intent “owns ordinary lifecycle admission”: a Destroy
   is admitted only over a terminal Down. Resetting the guest's demo state was then the only way to run again. `project destroy`
-  as the first command after the refused `up` recovered the project in 43 seconds (2026-12-17). A `down` on a project that is
+  as the first command after the refused `up` recovered the project in 43 seconds (2026-12-17). The demo runbook
+  records that recovery order for this Incus owner-claim refusal. A `down` on a project that is
   already down exits 0 and writes nothing (2026-12-17); the case with no sound outcome is a `down` that continues a refused
   `up`, which reached none of the nodes the `down` then offers. Which way a correction goes, a `down` that settles what the
   refused `up` never reached or a `down` that starts the VM and treats the released record as `destroy` does, is a design
@@ -9894,16 +10123,14 @@ pass ; covers 0b27634921cf2e486ef70fcefcc27943206f30197760b685a60ec81d247f80e7
   it read as “could not enter the protected store”. A readiness failure whose cleanup also fails reports only the cleanup
   refusal, not the readiness cause or the daemon's retained output. An interrupt during the masked cleanup becomes that
   refusal instead of propagating, and a failed terminate of the daemon child is discarded, so the refusal cannot name it. The
-  Windows launch abort decides whether the daemon is tracked from the pid file's existence alone, so a launch killed between
-  the process start and the pid write releases the claim while a daemon may still run (not verifiable without a Windows
-  host). The registry bucket step sets its credential environment variable before the scope that removes it opens. The
+  registry bucket step sets its credential environment variable before the scope that removes it opens. The
   substrate wait and the Docker readiness wait drop the poll error's detail from their refusal. A message helper of the
   accelerator daemon takes two texts of one type, and its cases use one cause for both, so a call site that swapped them
   would pass every case.
 - Before the phase closes: the host static gate and the demo matrix `test run --gate worked-demo all` again, over source that has changed
   since both last passed.
 
-- Sprint 24.108: Run the gates that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts.
+- Sprint 24.108: Run the `worked-demo` gate that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts.
 
 ## Documentation Requirements
 

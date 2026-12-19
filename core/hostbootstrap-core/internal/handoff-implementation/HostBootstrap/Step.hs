@@ -136,6 +136,8 @@ module HostBootstrap.Step (
     stepKindName,
     stepIdentity,
     stepReversePolicy,
+    withoutOwnResourceRecord,
+    stepHasOwnResourceRecord,
     stepOperationKey,
     runStep,
     isDeployKindStep,
@@ -156,6 +158,8 @@ module HostBootstrap.Step (
     TeardownOutcome (..),
     reversedBy,
     reversedByAt,
+    withNativeProviderReverse,
+    stepUsesNativeProviderReverse,
     stepReverses,
     stepReverse,
 
@@ -495,6 +499,7 @@ data Step = Step
     , internalStepFrame :: StepFrame
     , internalStepKind :: StepKind
     , internalStepReversePolicy :: ReversePolicy
+    , internalStepOmitsOwnResourceRecord :: Bool
     , internalStepImplementationRevision :: StepImplementationRevision
     , internalStepReverseAdapterRevision :: StepReverseAdapterRevision
     , internalStepRun :: StepAction
@@ -506,6 +511,7 @@ data Step = Step
     -}
     , internalStepReverse :: [HostConfig -> TeardownAction -> IO TeardownOutcome]
     -- ^ The reverse effect this step declares, retained the same way.
+    , internalStepNativeProviderReverse :: Bool
     , internalStepProjections :: [String]
     {- ^ The operations this step projects out of its own. Retained as declared
     so 'mkStepPlan' can reject one that does not live under this step's own
@@ -794,6 +800,20 @@ stepIdentity step =
 stepReversePolicy :: Step -> ReversePolicy
 stepReversePolicy = internalStepReversePolicy
 
+{- | Declare that this step owns no independent durable resource record.
+
+The step keeps its normal reverse policy and any projected resource records.
+Use this for work whose effects are covered by another resource or whose
+reverse action needs no durable ownership of its own.
+-}
+withoutOwnResourceRecord :: Step -> Step
+withoutOwnResourceRecord step = step{internalStepOmitsOwnResourceRecord = True}
+
+-- | Whether the step's own operation is a member of the recovery record set.
+stepHasOwnResourceRecord :: Step -> Bool
+stepHasOwnResourceRecord step =
+    stepReversePolicy step /= PreserveOnReverse && not (internalStepOmitsOwnResourceRecord step)
+
 -- | Replace the explicit forward-implementation revision for this step.
 implementedAt :: StepImplementationRevision -> Step -> Step
 implementedAt revision step = step{internalStepImplementationRevision = revision}
@@ -921,6 +941,18 @@ reversedByAt ::
 reversedByAt revision action step =
     reversedBy action (reverseAdapterAt revision step)
 
+{- | Let the native provider recovery transaction settle this operation.
+
+On an owned provider step this selects the provider transaction. On its
+owned source-share step it identifies resources contained by that provider.
+The ordinary reverse callback remains available to the live traversal.
+-}
+withNativeProviderReverse :: Step -> Step
+withNativeProviderReverse step = step{internalStepNativeProviderReverse = True}
+
+stepUsesNativeProviderReverse :: Step -> Bool
+stepUsesNativeProviderReverse = internalStepNativeProviderReverse
+
 {- | The reverse effects this step declares. More than one is a construction
 conflict.
 -}
@@ -1017,6 +1049,7 @@ data StepPlanError
       DuplicateStepReverse StepIdentity Int
     | -- | the step never enters a reverse projection, so its effect is dead
       ReverseOnPreservedStep StepIdentity
+    | InvalidNativeProviderReverse StepIdentity
     | -- | a projected operation that does not live under the declaring node
       ProjectionOutsideStep StepIdentity String
     | -- | a projected operation claimed twice, or already a node's own
@@ -1074,6 +1107,8 @@ mkStepPlan steps@(firstStep : remainingSteps)
         Left failure
     | Just failure <- reverseFailure =
         Left failure
+    | Just (_, step) <- firstIndexed invalidNativeReverse steps =
+        Left (InvalidNativeProviderReverse (stepIdentity step))
     | Just failure <- projectionFailure =
         Left failure
     | Just failure <- providerDeclarationFailure =
@@ -1093,6 +1128,11 @@ mkStepPlan steps@(firstStep : remainingSteps)
         CoreStepIdentity (PostHandoffId name) -> invalidToken name
         _ -> False
     invalidToken name = null name || any invalidStepTokenCharacter name
+    invalidNativeReverse step =
+        stepUsesNativeProviderReverse step
+            && ( not (stepHasOwnResourceRecord step)
+                    || stepIdentity step `notElem` [CoreStepIdentity DeployVMId, CoreStepIdentity CopySourceId]
+               )
     duplicateIdentities = duplicates (map stepIdentity steps)
     framePairs = [(frameId frame, frameLabel frame) | frame <- map stepFrame steps]
     conflictingLabels =
@@ -1459,11 +1499,13 @@ coreStep identity reversePolicy label frame action =
         frame
         (CoreKind identity)
         reversePolicy
+        False
         initialStepImplementationRevision
         initialStepReverseAdapterRevision
         action
         []
         []
+        False
         []
         []
         []
@@ -1519,11 +1561,13 @@ projectStep identity reversePolicy label frame action =
         frame
         (ProjectKind identity)
         reversePolicy
+        False
         initialStepImplementationRevision
         initialStepReverseAdapterRevision
         action
         []
         []
+        False
         []
         []
         []

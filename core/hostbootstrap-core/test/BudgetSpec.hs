@@ -113,12 +113,13 @@ budgetKernelImportCase =
         let kernel = "HostBootstrap.Cluster.Budget.Internal"
             importing = sort [path | (path, source) <- sources, SourceGuard.importsModule kernel source]
             budget = "src/HostBootstrap/Cluster/Budget.hs"
-            bridge = "src/HostBootstrap/Ensure/Colima.hs"
-        importing @?= [budget, bridge]
-        bridgeSource <- maybe (assertFailure "the owning Colima bridge source is absent") pure (lookup bridge sources)
-        tokens <- maybe (assertFailure "the bridge must import an explicit private-kernel list") pure (SourceGuard.moduleImportTokens kernel bridgeSource)
-        forM_ ["ProviderWallReservation", "PreparedProviderWallCall"] $ \constructor ->
-            assertBool ("the bridge imports an authority constructor: " <> constructor) (constructor `notElem` tokens)
+            adapters = ["src/HostBootstrap/Ensure/Colima.hs", "src/HostBootstrap/Wsl2/GlobalWall/Windows.hs"]
+        importing @?= (budget : adapters)
+        forM_ adapters $ \adapter -> do
+            source <- maybe (assertFailure ("missing wall adapter source: " <> adapter)) pure (lookup adapter sources)
+            tokens <- maybe (assertFailure ("missing explicit private-kernel imports: " <> adapter)) pure (SourceGuard.moduleImportTokens kernel source)
+            forM_ ["ProviderWallReservation", "PreparedProviderWallCall"] $ \constructor ->
+                assertBool (adapter <> " imports an authority constructor: " <> constructor) (constructor `notElem` tokens)
 
 privateWallSettlementSource :: String
 privateWallSettlementSource =
@@ -191,7 +192,7 @@ privateWallSettlementSource =
         , "                            descriptor <- plannedProjectOperation plan provider observed \"wall:acquire\""
         , "                            joinResult $ withPreparedZeroDependencyOperation descriptor gate $ \\operation preconditions ->"
         , "                                Internal.withProviderKeyForBackend backend $ \\providerKey ->"
-        , "                                    let call = Internal.PreparedProviderWallCall providerKey [\"fixture-call\"] digest operationKey"
+        , "                                    let call = Internal.PreparedProviderWallCall providerKey [\"fixture-call\"] wallBudget digest operationKey"
         , "                                            (preparedGateSession gate) (preparedGateFence gate) (preparedGateAttempt gate) (preparedGateJournalVersion gate)"
         , "                                    in joinResult $ Internal.withProviderWallSettlementPermitFromObservation"
         , "                                        call gate operation preconditions observation $ \\permit ->"
@@ -209,6 +210,8 @@ privateWallSettlementSource =
         , "gib = 1024 ^ (3 :: Integer)"
         , "ceilingBytes :: Integer"
         , "ceilingBytes = 100 * gib"
+        , "wallBudget :: Cordon.ResourceBudget"
+        , "wallBudget = either (error . show) id (Cordon.mkResourceBudget 4 (8 * gib) ceilingBytes)"
         , ""
         , "runStorageCase :: Internal.StorageWallObservation -> Either ReconcileError ChangeView -> IO ()"
         , "runStorageCase observation expected = runStorageCheck False False observation (Just expected)"
@@ -231,7 +234,7 @@ privateWallSettlementSource =
         , "                    let result = joinResult $ withObservedProjectResource plan provider 19 2 $ \\observed -> do"
         , "                            descriptor <- plannedProjectOperation plan provider observed \"wall:acquire\""
         , "                            joinResult $ withPreparedZeroDependencyOperation descriptor gate $ \\operation preconditions ->"
-        , "                                let call = Internal.PreparedProviderWallCall Internal.LimaProviderKey [\"fixture-call\"] digest operationKey"
+        , "                                let call = Internal.PreparedProviderWallCall Internal.LimaProviderKey [\"fixture-call\"] wallBudget digest operationKey"
         , "                                        (preparedGateSession gate) (preparedGateFence gate) (preparedGateAttempt gate) (preparedGateJournalVersion gate)"
         , "                                    reservation = Internal.ProviderWallReservation digest operationKey (preparedGateSession gate)"
         , "                                        (preparedGateFence gate) (preparedGateAttempt gate) (preparedGateJournalVersion gate)"
@@ -507,7 +510,7 @@ tests =
                 assertBool
                     "the observation remains available through the budget kernel"
                     ("WallAcquireObservation" `elem` kernelExports)
-        , testCase "only the budget facade and owning Colima adapter import the private kernel" budgetKernelImportCase
+        , testCase "only the budget facade and owning wall adapters import the private kernel" budgetKernelImportCase
         , testCase "the exact journal gate mints the provider reservation fence" $ do
             result <- reservationGateSummary ExactReservationGate
             result @?= Right 7

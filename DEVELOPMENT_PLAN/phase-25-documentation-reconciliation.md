@@ -4,6 +4,8 @@
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: none (static)
 **Gate**: Run complete-checkout documentation and source-conformance checks, all four host static legs (§ JJ), mandatory quality scans on foundation and demo, and the owned interpreter and evidence integrity controls.
+Every leg runs on the one machine that closes the phase (§ II), and each host static leg holds at the default
+open-file limit of the host it runs on, which the run records and never raises to make the leg pass.
 **Gate kind**: deferred
 **Evidence covers**: `quality/scopes/25.yaml`
 
@@ -410,12 +412,14 @@ Compare overview dependencies and ownership statements with the actual phase hea
 #### Validation
 
 The host static gate. "**28** depends on everything" is replaced by what the header says — the worked
-demo and nothing later — with the distinction the false claim was reaching for stated explicitly: the
-host-portability phase's relation to every source file is its `**Evidence covers**` set, which is an
+demo and nothing later — with the distinction the false claim was reaching for stated explicitly: each
+acceptance phase's relation to every source file is its `**Evidence covers**` set, which is an
 evidence relation, not a `Depends on` edge. The worked demo's entry no longer presents two of its four
 declared dependencies as the whole list. The acceptance paragraph no longer counts gate-host families
 at all; it records each family's run as its own dated `**Gate evidence**` row and defers the families
-and the count to the phase's own header, which names four against the three the prose had. A closing line states that each header's
+and the count to each acceptance phase's own header, which names the gate-host runs its machine produces:
+four runs across three phases, against the three families the prose had. The paragraph now counts three
+acceptance phases, one per gate hardware set (§ II). A closing line states that each header's
 `**Depends on**` field is the authority for its own edges.
 
 On 2026-09-14 the host static gate passed on `matt-junction`, native x86_64 Ubuntu 24.04.4 LTS,
@@ -1270,6 +1274,14 @@ lands the repository-wide guard over every Haskell source that may compose a hos
 string, a compiled-in Python program, or a PowerShell expression cannot appear anywhere else without the
 gate naming it.
 
+One standing site is no baseline phase's to remove: the demo's Windows PowerShell text in
+`demo/src/HostBootstrapDemo/Commands.hs` (the hidden Start-Process launch script, the Stop-Process call, and
+the Get-CimInstance identity probes), whose replacement only a Windows machine can build and run. The
+[legacy ledger](legacy_tracking_for_deletion.md) tracks it for deletion by Sprints 28.12 and 28.13 of the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), so this phase does not wait on a
+machine it does not declare (§ C). The guard names that text in a third list, so the gate still names every
+site, and the entry leaves the list in the same change that deletes its ledger row.
+
 #### Deliverables
 
 - `EffectSpec` scans `core/hostbootstrap-core/src`, `core/hostbootstrap-core/internal`,
@@ -1277,23 +1289,30 @@ gate naming it.
   `"sh"`, `"bash"`, `"/bin/sh"`, `"/bin/bash"`, `"sg"`, `"python"`, `"python3"`, `"pwsh"`, `"powershell"`,
   `"powershell.exe"`, `"cmd"`, and `"cmd.exe"`, and the interpreter-only flag literals `"-lc"`, `"-ec"`,
   `"-Command"`, and `"-EncodedCommand"`.
-- The set of files carrying a token equals, exactly, the union of two named lists, so a new site fails the
-  gate and a removed site forces its entry out of the list.
+- The set of files carrying a token equals, exactly, the union of three named lists, so a new site fails the
+  gate and a removed site forces its entry out of its list.
 - The sanctioned list is `HostBootstrap.Ensure.GuestBootstrap` alone, the one residue § KK names.
 - The non-invocation list names files whose tokens are not an interpreter invocation, each with its
-  reason: `HostTool.hs` (`powershell.exe` is the enumeration's discovery name), `DocValidator.hs` (the
-  gate-command vocabulary it validates), and the Colima resolver modules under
-  `internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/` (`python3` is a § K consumer-resolver
-  identity candidate, opened and fingerprinted, never handed a program).
+  reason, and holds `HostTool.hs` alone, whose `powershell.exe` is the enumeration's discovery name.
+- The ledger-tracked list is the third: the shapes the [legacy ledger](legacy_tracking_for_deletion.md) tracks
+  for deletion by an acceptance phase. It holds exactly one entry, `demo/src/HostBootstrapDemo/Commands.hs`
+  for exactly its Windows interpreter tokens, the `"-Command"` literals of its PowerShell launch, stop and
+  identity-probe text, and pairs it with the ledger row for the hand-built PowerShell script text. The guard
+  fails when the list names a file that no longer carries its tokens, so the deleting sprint removes the entry
+  with the ledger row, and it fails when that file carries an interpreter token the entry does not name.
 - The literal-token scan lives in `SourceGuard` beside `countHaskellIdentifier`, and the guard's failure
   message names the file, the token, and § KK.
 
 #### Validation
 
-The sprint closes when, under `cabal test all` from `core/`, the guard passes over the tree with the two
-lists above, and an in-memory fixture source carrying `["bash", "-lc", "true"]` under a path on neither list
-is reported with that path and token. The guard passes only once every lower phase's owed interpreter-site
-removal has landed, which is why it sits here.
+The sprint closes when, under `cabal test all` from `core/`, the guard passes over the tree with the three
+lists above, and in-memory fixture sources prove how it fails: one carrying `["bash", "-lc", "true"]` under
+a path on none of the lists is reported with that path and token; one standing in for the ledger-tracked
+file after its tokens are gone is reported as an entry that leaves the list with its ledger row; and one
+standing in for that file with a `"bash"` beside its `"-Command"` literals is reported with the token the
+entry does not name. The guard passes only once every lower phase's owed interpreter-site removal has
+landed, which is why it sits here; the third list holds the one site that is no lower phase's, so the guard
+does not wait on a machine this phase does not declare.
 
 Measured on 2026-12-02: scanning `core/hostbootstrap-core/src`, `internal`, `app`, `demo/src` and `demo/app` for the quoted interpreter
 tokens finds four Haskell files. `HostTool.hs` (the `powershell.exe` discovery name) and `Ensure/GuestBootstrap.hs` (the sanctioned
@@ -1301,12 +1320,18 @@ site) belong on the two lists. `Registry.hs` carries one `bash -lc` site, which 
 `demo/src/HostBootstrapDemo/Commands.hs` carries roughly twenty `bash -lc`, `-ec` and `-Command` sites in the demo's guest and
 host commands, which the worked-demo phase owes. The guard is an exact-equality check against the two lists, so it cannot pass
 until those lower-phase removals land; landing it earlier would only enumerate them as a third list, which the sprint forbids.
+On 2026-12-17 the same scan finds three files. Sprints 21.10, 24.52 and 24.53 are Done, so `Registry.hs` and the demo's guest-side
+commands carry no site; `HostTool.hs` and `Ensure/GuestBootstrap.hs` still belong on the first two lists, and `DocValidator.hs` and the
+Colima resolver modules carry no token and belong on none. `demo/src/HostBootstrapDemo/Commands.hs` carries four `"-Command"` literals,
+in the hidden Start-Process launch script, the Stop-Process call and the two Get-CimInstance identity probes, whose replacement only
+a Windows machine can build and run and which the ledger tracks for deletion by Sprints 28.12 and 28.13. The third list ruled out above
+would enumerate a lower phase's owed removals; the one added here names only a shape an acceptance phase owns, so the guard no longer
+waits on it.
 
 #### Remaining Work
 
-- Blocked on the lower phases: Sprint 21.10's typed registry forwarding and the worked-demo phase's removal of the demo's
-  interpreter sites. Then add the interpreter-token guard, its two lists, and the in-memory fixture case to `EffectSpec`, with the
-  literal-token scan added to `SourceGuard`.
+- Add the interpreter-token guard to `EffectSpec`, with its three named lists and its in-memory fixture cases, and the literal-token
+  scan to `SourceGuard`.
 
 ### Sprint 25.26: No suite removes a case under a build symbol [Done]
 
@@ -1485,7 +1510,56 @@ demo tests and, in the same run, the 6068 core tests (2689.90 s); `check_code` w
 
 None.
 
-### Sprint 25.30: Whole-checkout source and policy audit [Planned]
+### Sprint 25.31: Test sources read strictly and hold at each host's default descriptor limit [Planned]
+
+**Status**: Planned
+**Implementation**: every Haskell test source of the core package and of the demo that reads a file, under
+`core/hostbootstrap-core/test` and `demo/test`
+**Substrates**: none
+**Contracts checked**: [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The host static gate holds at each gate host's default open-file limit, so no run depends on an operator raising
+it. The core and demo test sources read every file strictly and in full, so a suite holds no descriptor after a
+read returns, and the number it holds at once does not grow with the cases that read. No production module
+changes.
+
+The sweep edits test sources that Done deferred phases list in their scope, which expires each such phase's
+recorded gate evidence (§ C), so it sits at the end of the baseline, after the lower phases have closed. The
+three acceptance phases (§ II) then record the default limit of each gate host they run.
+
+#### Deliverables
+
+- Every file read in the core and demo test sources is a strict read of the bytes it read before, decoded as
+  before, so a source holds no descriptor after its read returns.
+- The complete host static gate (§ JJ) passes on one machine at that machine's default soft open-file limit,
+  with no case failing “Too many open files”.
+- The lazy-read row of the [legacy ledger](legacy_tracking_for_deletion.md) is deleted in the same change, and
+  each Done deferred phase whose scope lists an edited source is set Active in that change, naming the sprint
+  that owes its re-run (§ C).
+
+#### Validation
+
+Run the complete host static gate (§ JJ) on the one machine that closes the phase, at that machine's default soft
+open-file limit, and record the limit beside the run. The sprint closes when every case passes with the limit
+unraised, and no case fails with “Too many open files”.
+
+The baseline to clear is the run of 2026-12-15: the first complete `cabal test all` from `core/` in the x86_64
+Ubuntu 24.04.5 CPU guest, whose soft limit is the Ubuntu default of 1,024, failed 95 of 6,123 cases with “Too many
+open files”. The same suite passed all 6,123 with the soft limit at 1,048,576, and a sampler of the test process saw
+15 to 20 descriptors at rest and a high-water of 790, because about 430 uses of the lazy readFile in 52 core and
+demo test sources keep their descriptors until a major collection. Sprint 25.32's audit closes over the tree this
+sprint leaves, so the ledger row is gone before the audit verifies the ledger.
+
+#### Remaining Work
+
+Replace the lazy file reads in the core and demo test sources (about 430 uses in 52 sources) with strict reads, run
+the complete host static gate on one machine at its default soft open-file limit and record the limit and the
+totals under Validation, delete the lazy-read row from the legacy ledger, and set each expired Done deferred phase
+Active with the re-run it owes named.
+
+### Sprint 25.32: Whole-checkout source and policy audit [Planned]
 
 **Status**: Planned
 **Substrates**: none (static)
@@ -1501,7 +1575,7 @@ An inventory and verdict for every required component, platform profile and stat
 
 #### Validation
 
-Require zero skipped required inputs, zero unresolved hard findings and no migration baseline debt without a separately accepted scoped exception. Reject incomplete source discovery, fake receipt and candidate-authored waiver. Verify the ledger has no remaining baseline shapes and audit all code against the complete static gate.
+Require zero skipped required inputs, zero unresolved hard findings and no migration baseline debt without a separately accepted scoped exception. Reject incomplete source discovery, fake receipt and candidate-authored waiver. Verify the ledger holds no remaining shape owned by a baseline phase, including the row Sprint 25.31 deletes, while rows owned by an acceptance phase stay tracked until that phase deletes them, and audit all code against the complete static gate.
 
 #### Remaining Work
 
@@ -1520,10 +1594,14 @@ pass ; covers in-gate
 
 ## Remaining Work
 
-- Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module and a named
-  non-invocation list.
+- Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module, a named
+  non-invocation list and a named ledger-tracked list.
 
-- Sprint 25.30: Qualify the assembled checkout and record the actual per-component and per-policy results.
+- Sprint 25.31: Replace the lazy file reads in the core and demo test sources with strict reads, and run the
+  complete host static gate on the one machine that closes the phase at its default open-file limit.
+
+- Sprint 25.32: Qualify the assembled checkout, verify the legacy ledger holds no shape a baseline phase owns,
+  and record the actual per-component and per-policy results.
 
 ## Documentation Requirements
 

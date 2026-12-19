@@ -1,13 +1,15 @@
 # Phase 23 — Base image publication and the opportunistic warm store
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 22 (service runtime)
 **Substrates**: linux-cpu
-**Gate**: `poetry run hostbootstrap base build-and-push` for the affected native rolling tags on
-`linux-cpu`. Complete the Python and core Haskell source preflight, current-compatible resolution,
+**Gate**: `poetry run hostbootstrap base build-and-push` for the affected native rolling tags of the amd64
+architecture on `linux-cpu`, on the one x86_64 machine that runs it (the `linux/cuda` gate hardware, § II).
+Complete the Python and core Haskell source preflight, current-compatible resolution,
 native build, local compatibility consumer smoke, push, pull, and smoke against the pulled digest.
 Include the shared quality release and source manifest in preflight and prove them in both compatibility smokes.
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1, GHC 9.12.4, Cabal 3.16.1.0) ; `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` (source preflight, then for the cpu and cuda flavors in turn the build, local compatibility smoke, push, pull, and smoke against the pulled digests docker.io/tuee22/hostbootstrap@sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08 and docker.io/tuee22/hostbootstrap@sha256:62253227a2078a18b45f0dcd1a435fc2aeb50c8867c8665b3dfac8e55bed063b) ; pass ; covers 3a3b4571c487d7423cea963bb3899f126aa6e6b11a579e8691007caa826f2a88
 **Evidence covers**: `quality/scopes/23.yaml` `fourmolu.yaml` `.hlint.yaml` `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
 `core/warm-deps` `hostbootstrap/base_image.py` `hostbootstrap/cli.py`
 `hostbootstrap/docker_ops.py` `hostbootstrap/source_census.py`
@@ -23,6 +25,16 @@ compatible upstream versions, build host-native for the publishing architecture,
 the rolling tag, pull it back, and smoke the publication-owned compatibility consumer against the pulled image. The
 required inputs are available at this phase. The worked demo owns its adoption of the published base
 and its own source, build, and live checks.
+
+**The architecture boundary.** A native publication runs on the machine that carries its architecture (§ FF),
+and a phase's gate runs on one machine (§ II). This phase therefore owns the publisher contract that each
+architecture's run executes, and it owns the amd64 publication: it publishes and qualifies the cpu and cuda amd64
+rolling tags on the one x86_64 machine that runs its gate. The publisher refuses a request whose architecture is
+not the architecture of both the host and the Docker engine, so no emulated or remote engine can publish the
+arm64 tag from that machine. The arm64 run happens on the arm64 machine, the Apple Silicon Mac, so publishing and
+qualifying the arm64 rolling tag belong to the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), and no gate command of this phase
+requires that machine.
 
 The warm Cabal store inside the image is a cache and nothing more. A miss resolves and builds normally — see
 [rationale.md](rationale.md).
@@ -200,7 +212,7 @@ internal libraries, and asserts each remaining package name appears in the core 
 `poetry run python -m hostbootstrap.test_all` pass; and, because the manifest is a warm-store input, the
 affected base tags are rebuilt, republished and pulled through this phase's gate.
 
-On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. Against the pulled cpu digest, `cabal build all` from `demo/` built and linked against the warm store and against a cold store (`CABAL_DIR` on an empty directory after `cabal update`), each exiting 0. `check_code` passed and `test_all` passed 384 cases.
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and are not published from this machine. Against the pulled cpu digest, `cabal build all` from `demo/` built and linked against the warm store and against a cold store (`CABAL_DIR` on an empty directory after `cabal update`), each exiting 0. `check_code` passed and `test_all` passed 384 cases.
 
 #### Remaining Work
 
@@ -425,7 +437,7 @@ store step with that step's message, recorded here with its date; and a `tests/t
 instructions, the synthesized `cabal.project` sets `optimization: 2`, and the consumer's `build-depends` names a
 package that is absent from both `core/warm-deps` manifests.
 
-On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. On the pulled cpu image `ghc-pkg --package-db "${CABAL_DIR}/store/ghc-9.12.4-5301/package.db" list` shows `split-0.2.5.1` present, so the consumer's absent leaf is now `edit-distance` (`docker/compatibility-smoke.Dockerfile`); the smoke passed against the freshly built local image and the pulled digest, its plan naming `edit-distance-0.2.2.1 (lib) (requires download & build)`. The negative run, with `$CABAL_DIR/store/ghc-*` renamed to `ghc-0.0.0-x` ahead of the store step, fails the build at that step.
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and are not published from this machine. On the pulled cpu image `ghc-pkg --package-db "${CABAL_DIR}/store/ghc-9.12.4-5301/package.db" list` shows `split-0.2.5.1` present, so the consumer's absent leaf is now `edit-distance` (`docker/compatibility-smoke.Dockerfile`); the smoke passed against the freshly built local image and the pulled digest, its plan naming `edit-distance-0.2.2.1 (lib) (requires download & build)`. The negative run, with `$CABAL_DIR/store/ghc-*` renamed to `ghc-0.0.0-x` ahead of the store step, fails the build at that step.
 
 #### Remaining Work
 
@@ -605,7 +617,7 @@ passes against the local image and the pulled digest; a `tests/test_base_image.p
 directory, and the header names `GHC_VERSION` and `LLVM_MAJOR` as the pinned inputs; and this phase's gate
 republishes the affected tags, since the Dockerfile is a base input.
 
-On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. The published image's `ghc` resolves to `/opt/ghcup/.ghcup/bin/ghc` and reports 9.12.4 when run as uid 65534 with `--user 65534:65534`; the smoke's `setpriv --reuid=65534` step passed against the local image and the pulled digest.
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and are not published from this machine. The published image's `ghc` resolves to `/opt/ghcup/.ghcup/bin/ghc` and reports 9.12.4 when run as uid 65534 with `--user 65534:65534`; the smoke's `setpriv --reuid=65534` step passed against the local image and the pulled digest.
 
 #### Remaining Work
 
@@ -621,12 +633,16 @@ None.
 #### Objective
 
 Publish the rolling CPU/arm64 base from the current Dockerfile and warm-store manifests through a
-native arm64 Docker engine. Validate a consumer against the fresh local image and the pulled digest.
+native arm64 Docker engine. Validate a consumer against the fresh local image and the pulled digest. That run
+needs an arm64 machine, so it is outside this phase's one-machine gate: the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md) owns the arm64 rolling tag and its recorded
+runs, and this sprint's Validation is the dated evidence of the run.
 
 #### Deliverables
 
 - On a native arm64 host run the canonical `poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64`
-  and record the pulled digest in this phase's gate evidence.
+  and record the pulled digest in the recorded runs of the
+  [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md).
 
 #### Validation
 
@@ -765,23 +781,23 @@ derived project's authenticated builder runs the shipped checks through the inhe
 
 None. Every in-image observation belongs to Sprint 23.14.
 
-### Sprint 23.14: Native quality-tool publication [Active]
+### Sprint 23.14: Native quality-tool publication [Done]
 
-**Status**: Active
+**Status**: Done
 **Substrates**: linux-cpu
 **Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [base publisher](../documents/engineering/base_image.md).
 
 #### Objective
 
-Run the canonical authenticated native base build, local smoke, Docker CLI push, pull and digest-bound smoke for affected rolling tags.
+Run the canonical authenticated native base build, local smoke, Docker CLI push, pull and digest-bound smoke for the affected amd64 rolling tags, on the one x86_64 machine that runs this phase's gate. The arm64 rolling tags need an arm64 machine, so the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md) publishes and qualifies them.
 
 #### Deliverables
 
-For each affected architecture and flavor, record the native tool build, local compatibility smoke, Docker Hub digest after pull and second smoke against that digest.
+For each affected amd64 flavor, record the native tool build, local compatibility smoke, Docker Hub digest after pull and second smoke against that digest. Record the covers digest this phase measures before and after the run, so the gate evidence row names the tree it tested.
 
 #### Validation
 
-Record each architecture, flavor, policy version and pulled digest. Demonstrate that the compatibility consumer exercises the shared rule. Record that the quality smoke steps ran as root and as uid 65534 and that each tool's ELF machine matched the image machine. A partial publication identifies the tags actually changed.
+Record each amd64 flavor, the policy version and the pulled digest. Demonstrate that the compatibility consumer exercises the shared rule. Record that the quality smoke steps ran as root and as uid 65534 and that each tool's ELF machine matched the image machine. A partial publication identifies the tags actually changed.
 
 Measured on 2026-12-16 on the native x86_64 desktop host: one invocation of the canonical command for the amd64
 architecture and both flavors, run sequentially so the source preflight ran once. The source preflight passed: ruff,
@@ -812,24 +828,23 @@ its repair expired Phase 2's evidence and is owed a Phase 2 evidence refresh (Sp
 applied to that one file later the same day, a change of comment placement only, and the same replay then passed all
 eleven groups (zero failed); the publication's own source preflight then ran them first and passed them.
 
+On 2026-12-18 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 with Docker 29.10.1, GHC 9.12.4 and Cabal 3.16.1.0 and the host's existing Docker Hub login (no credential was read or written), one invocation of the canonical command for the amd64 architecture and both flavors ran sequentially, so the source preflight ran once, from 05:16:23Z to 08:05:42Z (2 h 49 min). `fourmolu` 0.19.0.1 and `hlint` 3.10 were put on the path as links to the cabal-store executables. The sequential run reached the cuda flavor only after the cpu flavor had been built, pushed and pulled back, and it ended with the publisher's own line that the cuda tag was published and validated. The tags changed are basecontainer-cpu-amd64, now at docker.io/tuee22/hostbootstrap@sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08, and basecontainer-cuda-amd64, now at docker.io/tuee22/hostbootstrap@sha256:62253227a2078a18b45f0dcd1a435fc2aeb50c8867c8665b3dfac8e55bed063b; a pull of each rolling tag after the run reported exactly those digests, and no other tag was touched. The policy version is the quality release 0.1.0.0. In the smoke against the pulled cuda digest, the twelve compatibility steps passed: the toolchain started as root and as uid 65534; the warm store matched the compiler and held packages; the style tools the base guarantees (fourmolu 0.19.0.1 and hlint 3.11) started; the quality tools started as root and as a non-root uid and matched the image machine; the copied inputs verified against the source manifest and a changed byte was refused; the census admitted a clean consumer and refused a fresh source and a missing component; the readability check passed a clean module, rejected a rule violation and refused a missing policy, which is the compatibility consumer exercising the shared rule; the shipped quality release read 0.1.0.0 on x86_64; and a derived consumer resolved a complete build plan. The Phase 23 covers digest measured 3a3b4571c487d7423cea963bb3899f126aa6e6b11a579e8691007caa826f2a88 before the invocation and again after it, and the covered inputs were not edited during it. The arm64 rolling tags are not touched by this run; the Apple Silicon acceptance phase publishes them.
+
 #### Remaining Work
 
-Qualify the arm64 rolling tag on a native arm64 host. The gate names the cpu flavor and the arm64 architecture, and the
-2026-12-11 row below recorded that leg at a different covers digest from the one measured now, so the canonical command
-for it is owed again where an arm64 machine exists, which this session does not have; an emulated build is not a
-substitute. Both amd64 flavors are qualified above.
+None.
 
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
-requires the open qualifications above.
+requires the open qualifications above. The runs of the arm64 rolling tag are recorded by the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), which publishes that architecture.
 
 **Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1, GHC 9.12.4, Cabal 3.16.1.0) ; `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` (source preflight, then for the cpu and cuda flavors in turn the build, local compatibility smoke, push, pull, and smoke against the pulled digests docker.io/tuee22/hostbootstrap@sha256:7d324a5188a8b25dbd538321019243f02d3db3e1e90d331ae45958392e55c9c3 and docker.io/tuee22/hostbootstrap@sha256:135ea9d152ed4c2b46783226cc27ca02906343e27523f7cd039ee84ca3d8f344) ; pass ; covers d85ec9fe52c6ca1d8eefb9fbe7ebe9229ec0403d78c2d77f5771488292af818e
-**Gate evidence**: 2026-12-11 ; Apple M1 Max MacBook, native arm64 macOS 27.2 with a dedicated Colima profile (aarch64, 4 vCPUs, 14 GiB, 120 GiB) ; `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` (source preflight, build, local compatibility smoke, push, pull, and smoke against the pulled digest `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`) ; pass ; covers c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847
 
 ## Remaining Work
 
-- Sprint 23.14: Qualify the arm64 rolling tag on a native arm64 host; both amd64 flavors are qualified.
+None.
 
 ## Documentation Requirements
 

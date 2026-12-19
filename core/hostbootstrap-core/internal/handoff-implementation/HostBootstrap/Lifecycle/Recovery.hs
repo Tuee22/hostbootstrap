@@ -8,6 +8,7 @@ module HostBootstrap.Lifecycle.Recovery (
     RecoveredProjectFrame,
     RecoveredFrameTarget,
     recoveredFrameTargetName,
+    nativeProviderRecoveryGroupKernel,
     RecoveredForestDriveKernel (RecoveredForestDriveKernel),
     RecoveredRunContext (..),
     RecoveredResourceExecutor (..),
@@ -59,7 +60,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
-import Data.List (nub)
+import Data.List (nub, partition)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
@@ -89,6 +90,7 @@ import HostBootstrap.Lifecycle.Plan (
     canonicalPlanRecoveryEdgesKernel,
     canonicalPlanRecoveryFramesKernel,
     canonicalPlanRecoveryLiftRoutesKernel,
+    canonicalPlanRecoveryProviderKernel,
     canonicalPlanResourceMembersKernel,
     canonicalPlanSnapshotBytes,
     canonicalPlanSnapshotConfigDigest,
@@ -129,6 +131,7 @@ import HostBootstrap.Protected (
     sessionStoreIdentity,
     withProtectedEntry,
  )
+import HostBootstrap.Step (ProviderProbeDescription (IncusProviderProbe))
 
 data RecoveredProjectFrame scope planId brokerGeneration frame
     = RecoveredProjectFrame
@@ -855,7 +858,7 @@ recoveryFramesAndAdapters snapshot resources = do
     pure (frames, adapters)
   where
     admitAdapter (_, _, kind, revision)
-        | kind `elem` ["preserve", "core-managed", "project-managed", "step-declared"]
+        | kind `elem` ["preserve", "core-managed", "project-managed", "step-declared", "native-provider"]
             && revision == 1 =
             Right ()
         | otherwise = Left "the recovery adapter is not in the core's closed table"
@@ -918,7 +921,7 @@ driveRecoveredForestByFrameKernel ::
     IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
 driveRecoveredForestByFrameKernel snapshot resources runFrame =
     if rehydratedResourceSetPlanKernel resources == canonicalPlanSnapshotDigest snapshot
-        then driveAdmittedRecoveredFrames snapshot resources runFrame
+        then driveAdmittedRecoveredFrames [] snapshot resources runFrame
         else pure (Left "the recovered forest resource set belongs to another plan")
 
 {- | Drive the activated plan in its own frame order while retaining the
@@ -931,16 +934,44 @@ driveMigratedRecoveredForestByFrameKernel ::
     (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
     IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
 driveMigratedRecoveredForestByFrameKernel candidate source resources runFrame =
-    case validateMigratedRecovery candidate source resources of
+    case validateMigratedRecovery candidate source resources >> nativeProviderRecoveryGroupKernel source of
         Left failure -> pure (Left failure)
-        Right () -> driveAdmittedRecoveredFrames candidate resources runFrame
+        Right group -> driveAdmittedRecoveredFrames (maybe [] snd group) candidate resources runFrame
+
+-- | Select a native Incus provider and its exact dependent operations at the root.
+nativeProviderRecoveryGroupKernel :: CanonicalPlanSnapshot -> Either Text (Maybe (Text, [Text]))
+nativeProviderRecoveryGroupKernel snapshot = do
+    frames <- canonicalPlanRecoveryFramesKernel snapshot
+    case [(frame, operations) | (frame, operations, "native-provider", 1) <- frames] of
+        [] -> Right Nothing
+        native -> case frames of
+            (root, _, _, _) : _ -> selectGroup root native
+            [] -> Left "the native provider recovery has no root frame"
+  where
+    selectGroup root native = do
+        let (providers, remaining) = partition (== (root, ["core:deploy-vm"])) native
+        case providers of
+            [_] -> Right ()
+            _ -> Left "the native recovery group requires its root provider"
+        companions <- case remaining of
+            [] -> Right []
+            [(frame, operations)]
+                | frame == root
+                , operations `elem` [["core:copy-source"], ["core:copy-source", "core:deploy-vm/core:copy-source/guest-alias"]] ->
+                    Right operations
+            _ -> Left "the native provider recovery group names an unsupported dependent operation"
+        provider <- canonicalPlanRecoveryProviderKernel snapshot root "core:deploy-vm"
+        case provider of
+            IncusProviderProbe{} -> Right (Just (root, companions))
+            _ -> Left "the native provider recovery group requires an Incus provider"
 
 driveAdmittedRecoveredFrames ::
+    [Text] ->
     CanonicalPlanSnapshot ->
     RehydratedResourceSet scope planId brokerGeneration ->
     (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
     IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
-driveAdmittedRecoveredFrames snapshot resources runFrame =
+driveAdmittedRecoveredFrames companions snapshot resources runFrame =
     case validate of
         Left failure -> pure (Left failure)
         Right (frames, adapters) -> go frames adapters 0 0
@@ -980,7 +1011,7 @@ driveAdmittedRecoveredFrames snapshot resources runFrame =
                         )
         outcome <- case sequenceA (reverse members) of
             Left failure -> pure (Left failure)
-            Right admitted -> case NonEmpty.nonEmpty admitted of
+            Right admitted -> case NonEmpty.nonEmpty (orderMembers target admitted) of
                 Nothing -> pure (Right 0)
                 Just selected -> fmap (length admitted <$) (runFrame target selected)
         case outcome of
@@ -991,6 +1022,12 @@ driveAdmittedRecoveredFrames snapshot resources runFrame =
                     Left failure -> Left failure
                     Right (RecoveredForestSettled plan settledFrames totalOwned totalReleased) ->
                         Right (RecoveredForestSettled plan (frame : settledFrames) totalOwned totalReleased)
+    orderMembers RecoveredRootTarget{} members =
+        let (dependent, independent) = partition isCompanion members
+         in independent <> dependent
+    orderMembers RecoveredChildTarget{} members = members
+    isCompanion (RecoveredOwnedMember _ handle receipt) =
+        either (const False) (`elem` companions) (rehydratedHandleOperationKernel handle receipt)
     selectMember adapters handle receipt = do
         adapter <- ownedAdapter adapters handle receipt
         pure (RecoveredOwnedMember adapter handle receipt)

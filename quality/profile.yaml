@@ -57,9 +57,9 @@ topics:
     acceptance: The live demo gate exercises the operator's init, test and project-up commands.
   - id: platforms
     contract: documents/engineering/testing.md
-    owner: DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md
+    owner: DEVELOPMENT_PLAN/phase-25-documentation-reconciliation.md
     prerequisites: [testing]
-    acceptance: The static gate passes natively on all declared gate-host families.
+    acceptance: The static gate passes on the gate host that runs it, and each acceptance phase runs it on the gate hosts its own machine produces.
   - id: source-policy
     contract: documents/engineering/haskell_quality.md
     owner: DEVELOPMENT_PLAN/phase-2-haskell-core-scaffolding.md

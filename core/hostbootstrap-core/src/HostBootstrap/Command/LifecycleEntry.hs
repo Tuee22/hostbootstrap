@@ -30,6 +30,7 @@ module HostBootstrap.Command.LifecycleEntry (
     terminalizeRootReverseLifecycleEntryKernel,
     runRootProjectUpLifecycleEntry,
     runRootProjectReverseLifecycleEntry,
+    runRootProjectReverseLifecycleEntryWithReach,
 )
 where
 
@@ -209,6 +210,7 @@ import HostBootstrap.Lifecycle.Mode (
     planSnapshotStoreIdentity,
     projectModeLeaseEpoch,
     readRootReverseOutcomeKernel,
+    recordRootReachSessionKernel,
     recordRootReverseSessionKernel,
     recoveredChildMaterialParts,
     recoveredProductionProfileEpoch,
@@ -427,7 +429,7 @@ import HostBootstrap.Step (
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
     RecoveryObserver,
     Step,
-    TeardownAction (DeleteCluster, DeleteFrame, ReleaseResource),
+    TeardownAction (DeleteCluster, DeleteFrame, ReachFrame, ReleaseResource),
     boundRecoveryObservationResult,
     observeStepRecovery,
     recoveryObserverIdentity,
@@ -462,6 +464,7 @@ import HostBootstrap.Teardown (
     nestedPreDescentRefusal,
     nextTeardownWork,
     openTeardownForest,
+    preDescentStepJournalKey,
     preDescentStepKey,
     renderTeardownObservations,
     runPreDescentReachability,
@@ -1793,7 +1796,24 @@ runRootProjectReverseLifecycleEntry ::
     (forall specDigest configId cfg. ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> LocalWork scope planId rootFrame verb -> IO TeardownOutcome) ->
     (SubtreeSettled scope planId rootFrame verb -> IO (Either String ())) ->
     IO (Either String ())
-runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal terminalize =
+runRootProjectReverseLifecycleEntry = runRootProjectReverseLifecycleEntryWithReach (\_ _ -> Nothing)
+
+{- | An owning adapter may request a prepared reachability call. The driver
+opens it only at the root forest's pre-descent offer and journals it separately
+from the provider's later release.
+-}
+runRootProjectReverseLifecycleEntryWithReach ::
+    forall scope planId rootFrame brokerGeneration verb.
+    (forall specDigest configId cfg. ProjectPlan scope specDigest planId configId cfg -> PreDescentStep scope planId rootFrame verb -> Maybe (PreparedGate -> IO TeardownOutcome)) ->
+    HostConfig ->
+    SelfRef ->
+    HandoffScope scope ->
+    IO (Either String ProjectSigningKey) ->
+    LifecycleEntry scope planId rootFrame brokerGeneration verb ->
+    (forall specDigest configId cfg. ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> LocalWork scope planId rootFrame verb -> IO TeardownOutcome) ->
+    (SubtreeSettled scope planId rootFrame verb -> IO (Either String ())) ->
+    IO (Either String ())
+runRootProjectReverseLifecycleEntryWithReach prepareReach cfg self scope loadSigningKey entry runLocal terminalize =
     case entry of
         RootDownLifecycleEntry root verb plan lifecycleContext _ cursor _ reauthorize catalog ->
             run root verb plan lifecycleContext cursor reauthorize catalog
@@ -1828,7 +1848,7 @@ runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal
                                         driveTeardownForest
                                             forest
                                             ( \pre -> do
-                                                outcome <- runPreDescentReachability cfg pre
+                                                outcome <- runReach store pre
                                                 case outcome of
                                                     TeardownFailed detail ->
                                                         modifyIORef' descentFailures (<> [preDescentStepKey pre <> ": " <> Text.pack detail])
@@ -1866,6 +1886,25 @@ runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal
             Left failure -> pure (Left (lifecycleContextErrorMessage failure))
             Right action -> fmap (either (Left . Text.unpack) Right) action
       where
+        runReach :: ProtectedStore -> PreDescentStep scope planId rootFrame verb -> IO TeardownOutcome
+        runReach store pre = case prepareReach plan pre of
+            Nothing -> runPreDescentReachability cfg pre
+            Just perform -> do
+                admitted <- reauthorize
+                case admitted of
+                    Left failure -> pure (TeardownFailed (Text.unpack (Authority.authorityErrorMessage failure)))
+                    Right authority ->
+                        runPreparedRootJournal
+                            store
+                            root
+                            plan
+                            (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
+                            (\protected sessionName -> recordRootReachSessionKernel protected root plan authority cursor pre sessionName)
+                            (lifecycleCursorFrame cursor)
+                            (preDescentStepJournalKey pre)
+                            ReachFrame
+                            perform
+
         runPreparedRootLocal :: ProtectedStore -> LocalWork scope planId rootFrame verb -> IO TeardownOutcome
         runPreparedRootLocal store local = do
             admitted <- reauthorize
@@ -1882,14 +1921,15 @@ runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal
                         Right (Right (Just ("refused", detail))) -> pure (TeardownRefused (Text.unpack detail))
                         Right (Right (Just _)) -> pure (TeardownFailed "recorded root outcome is invalid")
                         Right (Right Nothing) ->
-                            runPreparedRootLocalJournal
+                            runPreparedRootJournal
                                 store
                                 root
                                 plan
                                 (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                                 (\protected sessionName -> recordRootReverseSessionKernel protected root plan authority cursor local sessionName)
                                 (lifecycleCursorFrame cursor)
-                                local
+                                (localWorkKey local)
+                                (localWorkAction local)
                                 (\gate -> runLocal plan gate local)
 
         launch ::
@@ -1965,9 +2005,9 @@ targetBinaryFor self context = case reverse (liftLayers context) of
     ViaContainer _ : _ -> Text.empty
     _ -> Text.pack (selfRefInVMPath self)
 
--- | Prepare, run, and settle one root-local operation under the supplied live entry.
-runPreparedRootLocalJournal ::
-    forall scope planId brokerGeneration verb specDigest configId cfg frame.
+-- | Prepare, run, and settle one projected operation under its live root entry.
+runPreparedRootJournal ::
+    forall scope planId brokerGeneration verb specDigest configId cfg.
     ProtectedStore ->
     RootInvocationAuthority scope brokerGeneration verb ->
     ProjectPlan scope specDigest planId configId cfg ->
@@ -1975,10 +2015,11 @@ runPreparedRootLocalJournal ::
     (forall protected. ProtectedSession protected -> Text -> IO (Either SessionError ())) ->
     -- | The root frame whose node this is.
     Text ->
-    LocalWork scope planId frame verb ->
+    Text ->
+    TeardownAction ->
     (PreparedGate -> IO TeardownOutcome) ->
     IO TeardownOutcome
-runPreparedRootLocalJournal store root plan validate recordSession frame local perform = do
+runPreparedRootJournal store root plan validate recordSession frame operation action perform = do
     nonce <- getRandomBytes 32
     let sessionName = "root-reverse-" <> childConfigDigest nonce
     opened <- withProtectedEntry store $ \protected ->
@@ -2025,11 +2066,10 @@ runPreparedRootLocalJournal store root plan validate recordSession frame local p
                 Right (Right ()) -> outcome
   where
     digest = stablePlanSnapshotDigest (renderSnapshot plan)
-    operation = localWorkKey local
     -- A reverse that stops or retains its object leaves the record owned.
     releaseDeletedRecords :: ProtectedSession session -> TeardownOutcome -> IO (Either Text ())
     releaseDeletedRecords protected TeardownReleased
-        | localWorkAction local `elem` [DeleteFrame, DeleteCluster, ReleaseResource] =
+        | action `elem` [DeleteFrame, DeleteCluster, ReleaseResource] =
             case canonicalPlanNodeOperationsKernel (projectPlanCanonicalSnapshotKernel plan) frame operation of
                 Left failure -> pure (Left failure)
                 Right members -> releaseResourceMembersKernel protected digest frame members
@@ -2352,14 +2392,15 @@ runRootForwardCoordinator cfg self scope loadSigningKey loadActivationSigningKey
                     pure outcome
                 )
                 ( \_ local ->
-                    runPreparedRootLocalJournal
+                    runPreparedRootJournal
                         store
                         rootAuthority
                         plan
                         (\protected -> withLifecyclePrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                         (\_ _ -> pure (Right ()))
                         (lifecycleCursorFrame cursor)
-                        local
+                        (localWorkKey local)
+                        (localWorkAction local)
                         (\gate -> runFailedLocal gate local)
                 )
                 (\_ descent -> launchFailed broker runtime failedAuthority descent)

@@ -135,12 +135,16 @@ of the process running the gate. Bare metal, a virtual machine, a container, and
 count as a gate host of their own OS family and architecture. The Linux family is split by architecture,
 because every binary is built host-native and an x86_64 and an arm64 Linux gate host therefore compile and
 self-test different code from one source tree. This is distinct from the outer host's provider and
-substrate; a macOS static pass proves neither Windows portability nor a Linux/container lifecycle. The
-[host-portability acceptance phase](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md) owns the
-separate dated Windows, macOS, x86_64 Linux, and arm64 Linux runs, including component durations, totals,
-and platform-row coverage. A hardware set is visited once and records every gate-host result it can
-produce, so those runs are collected on the substrate-acceptance visits rather than by convening extra
-machines. The [development-plan index](../../DEVELOPMENT_PLAN/README.md) owns completion status.
+substrate; a macOS static pass proves neither Windows portability nor a Linux/container lifecycle. Each
+of the three acceptance phases runs the gate on the gate hosts its own machine produces and owns those
+separate dated runs, including component durations, totals, and platform-row coverage: macOS and arm64
+Linux in the [Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md),
+x86_64 Linux in the [NVIDIA GPU acceptance phase](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md),
+and Windows in the
+[Windows and WSL2 acceptance phase](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md). One
+machine serves one acceptance phase and records every gate-host result it can produce, so the plan asks no
+phase for a second machine: the cost of changing machines falls between phases, never inside one. The
+[development-plan index](../../DEVELOPMENT_PLAN/README.md) owns completion status.
 
 ### One toolkit for reading this repository's own sources
 
@@ -626,7 +630,7 @@ each be killed by a case that names the decision it guards.
 The [Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) combines
 the pristine demo matrix through Lima and Metal with the native exact-plan direct-Colima lane. Its terminal
 audit checks closed leases, released config and run-data ownership, absent demo VM and daemon, and unchanged
-ambient Colima profiles and Docker context. The same visit hard-kills the demo's host accelerator daemon,
+ambient Colima profiles and Docker context. The same run hard-kills the demo's host accelerator daemon,
 and separately the `project up` launching it before readiness, on the Darwin kernel, and requires the
 next `project up` to resolve the stale claims without an operator deleting records. Both
 live lanes exercise the same covered tree; their dated results and source measurement belong in that phase.
@@ -636,7 +640,7 @@ the live demo matrix on a native Windows host through the durable launcher
 ([durable Windows runs](durable_windows_runs.md)), then a terminal ownership and WSL wall audit: closed
 leases, an empty per-user WSL registration inventory, no active wall record, the original `.wslconfig`
 bytes and file identity restored, and WSL shut down only after that restoration is verified. The same
-visit hard-kills the demo's host accelerator daemon, and separately the `project up` holding its lifecycle
+run hard-kills the demo's host accelerator daemon, and separately the `project up` holding its lifecycle
 operation, and requires the supported `project down` and `project up` sequence to resolve the stale claims
 without an operator deleting records. Its dated results and source measurement belong in that phase.
 
@@ -657,7 +661,12 @@ The compile-fail harness sets `TEMP` and its platform equivalents to its own com
 Use host-native paths outside guests, explicit POSIX paths within them, source bytes for hashing and UTF-8
 for governed text. A Linux guest proves its own behavior. Apple/Metal, Linux/NVIDIA and Windows/WSL2/CUDA
 each require the corresponding real hardware and browser verdicts. Missing hardware remains owed by its
-terminal owner. [Host portability](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md)
+terminal owner. Each of the three acceptance phases runs these tools natively on the gate hosts its own
+machine produces: the [Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md)
+on macOS and Ubuntu arm64, the [NVIDIA GPU acceptance phase](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md)
+on Ubuntu x86_64, and the
+[Windows and WSL2 acceptance phase](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md) on
+Windows 11.
 
 ## Supported Fast Test Entries
 

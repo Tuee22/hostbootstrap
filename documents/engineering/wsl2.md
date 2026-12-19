@@ -324,7 +324,10 @@ executed against a real kernel on whichever kernel the gate host runs — `devic
 `fcntl` exclusive open and `link(2)` on POSIX, the handle-based pair and `CreateHardLinkW` on Windows.
 The shared pure model and codec suites remain platform-neutral. A run of the driver suite is therefore
 evidence for the one row that ran it; confirming it against the other row is a second gate host's, and
-that is the [host-portability acceptance phase](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md)'s.
+each acceptance phase confirms it on the gate hosts its own machine produces: the
+[Windows and WSL2 acceptance phase](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md) on the
+Windows row, and the [Apple Silicon](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) and
+[NVIDIA GPU](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md) acceptance phases on the POSIX row.
 `WslGlobalWallWindowsSpec` compiles and runs on every gate host. It holds one case asserting that the
 Win32 row's own declaration agrees with the gate host, plus six entry-point cases: absent origin,
 present origin, same-payload replacement, and unset/empty/relative profile refusal. Windows uses a

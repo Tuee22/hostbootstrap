@@ -127,16 +127,18 @@ a consumer depends on everything.
 because its subject is every phase below it, and it precedes the acceptance phases because its guards are
 source: landing them after a hardware run would expire that run's evidence.
 
-**Acceptance (26–29).** The baseline remains one universal `linux-cpu` execution substrate on every host:
+**Acceptance (26–28).** The baseline remains one universal `linux-cpu` execution substrate on every host:
 native on Linux, Lima/Colima-backed on Apple Silicon, and WSL2-backed on Windows. Three terminal phases
 accept the additional Apple-host, NVIDIA-acceleration, and Windows-host realization behavior on real
-hardware; they do not define three competing project substrates. Each confirms the already-built universal
-contract through its provider and adds only realization-specific pieces. A fourth terminal phase (29)
-declares no substrate at all and confirms the other axis: that the sources § N builds host-native
-everywhere do in fact build and self-test on every supported gate host. It exists because
-that claim needs machines § C forbids a baseline phase owing. Each gate-host family's run is independent
-evidence from an independent machine, so each is recorded as its own dated `**Gate evidence**` row; the
-phase header names those families and the count, and this section does not restate them.
+hardware, one phase per gate hardware set — an Apple Silicon Mac, an x86_64 Linux machine with an NVIDIA
+GPU, and an x86_64 Windows machine with an NVIDIA GPU — and they do not define three competing project
+substrates. Each confirms the already-built universal contract through its provider, adds only
+realization-specific pieces, including the code only its hardware can build or exercise, and runs the host
+static gate on the gate hosts its own machine produces. That is how the claim that the sources § N builds
+host-native everywhere do in fact build and self-test on every supported gate host family is confirmed,
+without a phase of its own and without any phase needing a second machine (§ II, § JJ). Each gate-host
+family's run is independent evidence from an independent machine, so each is recorded as its own dated
+`**Gate evidence**` row in the phase that owns that machine.
 
 ## Dependency edges worth naming
 
@@ -164,11 +166,11 @@ further back, plus every phase after the worked demo, and each edge reaches only
   publication (23): its terminal live gate is the first real worked-consumer confirmation of the
   host-static recursive interpreter.
 - **25** depends on the worked demo (24) only; no acceptance phase depends on it either.
-- **26**, **27**, and **28** each depend on the worked demo (24) only, and no phase depends on any of them:
-  each confirms the demo's universal contract and its own realization on real hardware.
-- **29** depends on the worked demo (24) only, and no phase depends on it, which is what makes it terminal.
-  It is not a dependency on every phase: its *covers* set is the host-portable source, so any source change
-  expires its claim, but that is an evidence relation rather than a `Depends on` edge.
+- **26**, **27**, and **28** each depend on the worked demo (24), and 26 also on publication (23) because it
+  runs the native arm64 base publisher; no phase depends on any of them: each confirms the demo's universal
+  contract and its own realization on real hardware. None of them is a dependency on every phase: the *covers*
+  set of each is the host-portable source, so any source change expires its claim, but that is an evidence relation
+  rather than a `Depends on` edge.
 
 Each phase header's `**Depends on**` field is the authority for its own edges; the list above names every
 edge that skips a predecessor, and every edge of the phases after the worked demo, with why it exists, and

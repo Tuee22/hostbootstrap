@@ -7,7 +7,7 @@
 and `cabal test governance-controls`. The controls validate a clean governance prefix, a consumer-shaped
 fixture, a broken later component, the documentation predicate mutation and evidence updates (Sprints 0.7–0.10).
 **Gate kind**: self-verifying
-**Gate evidence**: 2026-12-14 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal run hostbootstrap-quality -- docs --root /home/matt/hostbootstrap` and `cabal test governance-controls --test-show-details=direct` from `quality/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal run hostbootstrap-quality -- docs --root /home/matt/hostbootstrap` and `cabal test governance-controls --test-show-details=direct` from `quality/` ; pass ; covers in-gate
 
 > **Purpose**: Establish the metadata standard, the plan tree, and the machine-checked documentation
 > validator that every later phase is judged against.
@@ -481,6 +481,81 @@ The original run's quality package sources and project profile had the path-fram
 distribution also built and installed offline with a prepared store, and the installed command
 passed the foundation documentation check. The inherited core documentation conformance entry
 passed against the checkout.
+
+#### Remaining Work
+
+None.
+
+### Sprint 0.11: One phase needs at most one machine [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/src/HostBootstrap/Quality/Policy.hs`, `quality/test-support/DocValidatorSpec.hs`,
+`quality/policy/control-inventory.tsv`, `documents/documentation_standards.md`,
+`quality/policy/development_plan.md`
+**Substrates**: none
+**Contracts checked**: [development plan standards](development_plan_standards.md),
+[documentation standard](../documents/documentation_standards.md)
+
+#### Objective
+
+The standards (§ A, § C, § II) hold that a phase's gate requires at most one gate hardware set, so no phase is
+interrupted by a change of machine. Two things in a phase document carry that rule: its `**Substrates**` declarations
+and the gate hardware its `**Gate**` field names. `checkSubstrateBudget` reads every `**Substrates**` declaration but
+counts the non-baseline substrates of each declaration alone. A phase whose header is baseline and one of whose sprints
+declares `windows` therefore passes it, and so does a phase that declares `apple-silicon` in its header and `nvidia`
+in a sprint. Nothing reads the closed set of gate hardware in a `**Gate**` field either, so a gate that names two
+machines passes as well. This sprint makes the substrate budget a property of the whole phase document and reads the
+gate hardware of each header. Both checks read declarations only: the dated narrative of a Done sprint is history and
+is not read for machine names.
+
+#### Deliverables
+
+- `checkSubstrateBudget` collects the non-baseline substrate tokens across a phase's header and every sprint, and
+  refuses a phase document that names more than one distinct token.
+- A phase whose header declares `linux-cpu`, `none`, or `none (static)` is refused when any of its sprints declares
+  `apple-silicon`, `nvidia`, or `windows`.
+- A phase whose header declares a non-baseline substrate is refused when a sprint declares a different non-baseline
+  substrate.
+- A check over each phase header's `**Gate**` field refuses a gate that names more than one of the tokens `macos/arm`,
+  `linux/cuda` and `windows/cuda`, and refuses a phase declaring `apple-silicon`, `nvidia` or `windows` whose gate names
+  a token other than the one that substrate implies (`macos/arm`, `linux/cuda` and `windows/cuda` respectively).
+- The field-reading case of `DocValidatorSpec` gains one fixture per refusal, for the budget and for the gate hardware,
+  and one that passes, with a header, sprints and gate that agree. Each fixture is written in the wrapped prose form the
+  plan uses.
+- The `checkSubstrateBudget` row of `documents/documentation_standards.md`, the row for the gate hardware check, and the
+  common development plan policy in `quality/policy/development_plan.md` state the rules.
+
+#### Validation
+
+Run this phase's declared gate: the documentation runner over the repository and `cabal test governance-controls`
+from `quality/`, including the new fixtures. Require that no phase document in the repository is refused. The plan as
+it stands satisfies both rules: no baseline-headed phase declares a non-baseline sprint, the gates of Phases 15 and 23
+name `linux/cuda` alone, and the gates of Phases 26, 27 and 28 name their own hardware alone.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0, both
+declared gate legs passed. `checkSubstrateBudget` now counts the non-baseline substrates over the header and every
+sprint of a phase document, and refuses a baseline header (`linux-cpu`, `none`, `none (static)`) over a sprint
+declaring `apple-silicon`, `nvidia` or `windows`. The new `checkGateHardware` (rule `plan.gate-hardware`, registered in
+`Policy.hs` and in `control-inventory.tsv`) reads each phase header's joined `**Gate**` field and refuses a gate naming
+more than one of `macos/arm`, `linux/cuda` and `windows/cuda`, and refuses a phase declaring `apple-silicon`, `nvidia`
+or `windows` whose gate names another set. The gate-hardware case of the governance fixtures carries the fixtures in the wrapped prose form the plan
+uses: an agreeing header, sprints and gate (accepted), a baseline header over a `windows` sprint, `none` and
+`none (static)` headers over an `nvidia` sprint, an `apple-silicon` header over an `nvidia` sprint, a gate naming
+`linux/cuda` and `windows/cuda`, a `windows` phase whose gate names `linux/cuda` (each refused), and a baseline
+phase naming `linux/cuda` once while a sprint's dated prose names other machines (accepted). The documentation runner
+reported that no phase document in the repository is refused. All 63 governance controls passed in 106.64 seconds,
+including the isolated foundation and the compiled forward-dependency mutation.
+
+The first run of the controls failed 1 of 63 at the clean-prefix case, as it already did on a pristine export of `HEAD`
+before this sprint: `documents/engineering/web_service_testing.md` linked
+`../../quality/routed-service/inventory.json`, which the case's prefix deliberately omits. The page now spells the
+path as code rather than as a link, keeping `documents/` self-contained, and the controls then passed 63 of 63.
+
+The readability checker of the standalone quality package then refused four Hard findings in this sprint's new check and
+fixtures (expression depth and one oversized callback), so both were split into named bindings. The gate was run once more on
+that final tree on 2026-12-18: the documentation runner passed over the repository and all 63 governance controls passed in 115.91
+seconds.
 
 #### Remaining Work
 

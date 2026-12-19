@@ -7,7 +7,7 @@
 and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` to
 qualify the host path admission assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` ; pass ; covers 2ffb1609c3120386b758d0d0743a1ac24238dd51f74ca79fe98061f2a5484274
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` ; pass ; covers b0693119b12a26193cf0b3d8861d91199fb474e836335074b74c8ac0eedb5df5
 **Evidence covers**: `quality/scopes/3.yaml`
 
 > **Purpose**: Close both axes of host invocation — *which* executable a call names, and the *shape* the
@@ -521,7 +521,8 @@ Existing timeout, output ceiling, duplex backpressure, unread-input exit, cancel
 cwd/argv and byte-decoding cases pass. No executable substitution or provider stand-in is counted.
 
 Both workspaces build with `--enable-tests` on Linux and native Windows. Windows runtime execution
-remains owed by host-portability acceptance; these Windows results establish compilation only.
+remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md); these
+Windows results establish compilation only.
 The production change is two non-empty diff lines in the one existing Run module.
 
 | Command | Start UTC | End UTC | Seconds | Result |
@@ -822,11 +823,43 @@ source inventory controls also passed through the core workspace.
 
 None.
 
+### Sprint 3.13: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed. From the isolated control directory, `cabal test --offline host-path-controls --test-show-details=direct` passed (1 case in 12.37 seconds). No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 3 covers digest measured b0693119b12a26193cf0b3d8861d91199fb474e836335074b74c8ac0eedb5df5 after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` ; pass ; covers 2ffb1609c3120386b758d0d0743a1ac24238dd51f74ca79fe98061f2a5484274
 **Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate

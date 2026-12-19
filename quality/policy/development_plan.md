@@ -5,6 +5,13 @@ its gate uses only inputs available in its completed prefix. The plan index and 
 status. Active work names its owning sprint. A completed sprint records the precise run and clears
 its remaining work.
 
+A phase needs at most one machine. The substrate budget is counted over the whole phase document, header
+and every sprint together: a phase names at most one substrate beyond `linux-cpu`, and a header that
+declares only the baseline is refused when a sprint declares `apple-silicon`, `nvidia` or `windows`.
+The header's gate names at most one of `macos/arm`, `linux/cuda` and `windows/cuda`, and a phase declaring
+`apple-silicon`, `nvidia` or `windows` names only `macos/arm`, `linux/cuda` or `windows/cuda` respectively.
+Only declarations are read; the dated narrative of a closed sprint is history.
+
 Each phase declares the source inputs, expected observations, prerequisites and gate that establish
 closure. Gate evidence records the actual candidate and each completed leg. Changes to a covered
 input expire any corresponding deferred proof. Status, remaining work and evidence are progress

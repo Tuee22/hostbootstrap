@@ -1,17 +1,18 @@
 # Phase 16 — Cluster lifecycle, budgets, and cordoning
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 12 (the generic plan-indexed budget boundary), Phase 14 (the four ownership clauses
 and the ownership seam), Phase 15 (host providers and the self-reference lift)
 **Substrates**: linux-cpu
-**Gate**: `cd core && cabal test all` on the gate host that runs it (§ C;
-cross-family confirmation belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md))
+**Gate**: `cd core && cabal test all` on the gate host that runs it (§ C, § II;
+cross-family confirmation belongs to the three acceptance phases, each on its own machine: the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), the
+[NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md), and the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md))
 and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` to
 qualify the foreign cluster identity release assertion on the isolated prefix, composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-2fd9941cfd40`, 1/1 passed in 39.5 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers ecda34c113b956be80efb20fe5c39cb3e8f2adf729a8b9278ce987e16832605f
 **Evidence covers**: `quality/scopes/16.yaml` `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
@@ -2107,7 +2108,7 @@ None.
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`,
-`DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md`
+`DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md`
 
 #### Objective
 
@@ -2166,7 +2167,7 @@ The supplementary Windows runtime attempt is interrupted by Microsoft Defender q
 the generated test executable and its identity-test copy as Program:Win32/Contebrew.A!ml
 (threat 251873). Exit 0 without a completed case total is not passing evidence. No Windows
 security setting changes or alternate-copy execution bypass occur. Native Windows runtime
-acceptance remains owed by the host-portability phase, whose declared gate hosts own that
+acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), whose declared gate hosts own that
 confirmation; this sprint closes on its phase's linux-cpu gate host (? C).
 
 The complete four-command host-static gate passes on 2026-11-06 UTC in hostbootstrap-linux-d,
@@ -2244,7 +2245,7 @@ substitution. No new executor, fake binary or production testing branch is intro
 These checks claim local admission and kernel namespace refusal, with no live Colima claim.
 
 All-component builds with tests enabled pass from core and demo on Linux and native Windows.
-Windows is supplementary compilation-only evidence; phase 29 owns its runtime acceptance.
+Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns its runtime acceptance.
 All four host-static commands pass on 2026-11-06 UTC in hostbootstrap-linux-d,
 Ubuntu 24.04.5 x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 and
 Poetry 2.4.3. Each verifies the same 1177-file source snapshot before and after in both
@@ -2322,7 +2323,7 @@ owner change and requires its refusal marker, with no unavailable-row fallback:
 2026-11-06T18:54:08.327793+00:00 to 2026-11-06T18:54:08.593647+00:00; 0.265852 wall seconds; one case; exit 0.
 
 All-component builds with tests enabled pass from core and demo on Linux and native Windows.
-Windows remains supplementary compilation-only evidence; phase 29 owns runtime acceptance.
+Windows remains supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns runtime acceptance.
 All four host-static commands pass on 2026-11-06 UTC in hostbootstrap-linux-d,
 Ubuntu 24.04.5 x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 and
 Poetry 2.4.3. Every command verifies the same 1177-file source snapshot before/after in
@@ -2411,7 +2412,7 @@ and its refusal, requiring the exercised marker without the unavailable-row fall
 2026-11-06T19:10:20.190573+00:00 to 2026-11-06T19:10:20.866205+00:00; 0.675639 wall seconds; one case; exit 0.
 
 All-component builds with tests enabled pass from core and demo on Linux and native Windows.
-Windows is supplementary compilation-only evidence; phase 29 owns its runtime acceptance.
+Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns its runtime acceptance.
 All four host-static commands pass on 2026-11-06 UTC in hostbootstrap-linux-d,
 Ubuntu 24.04.5 x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 and
 Poetry 2.4.3. Each verifies the same 1177-file source snapshot before/after in both
@@ -2508,7 +2509,7 @@ All 644 focused ownership, Colima, authority/export, documentation and portabili
 pass. All-component builds with tests enabled pass from core and demo on Linux and native
 Windows. Those preflights use exactly the final code and tests; only the resolved legacy
 ledger row differs from the final gate snapshot. Windows remains supplementary compilation-
-only evidence, with native runtime acceptance owed to phase 29.
+only evidence, with native runtime acceptance owed to the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 
 All four host-static commands pass on the same 1177-file snapshot, checked in both source
 trees before and after every command. The gate host is hostbootstrap-linux-d, Ubuntu
@@ -2597,7 +2598,7 @@ no daemon mutation and no existing user configuration. Its dated result is:
 2026-11-06T20:59:08.995348+00:00 to 2026-11-06T20:59:09.415252+00:00; 0.419900 wall seconds; exit 0.
 
 All-component builds with tests enabled pass in core and demo on Linux and native Windows.
-Windows is supplementary compilation-only evidence; phase 29 owns native runtime acceptance.
+Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native runtime acceptance.
 All four host-static commands pass on the same 1177-file source snapshot, verified in both
 trees before and after every command. The gate host is hostbootstrap-linux-d, Ubuntu
 24.04.5 x86_64 under WSL2, Linux 6.18.54.1-microsoft-standard-WSL2, UID 1000, GHC
@@ -2675,7 +2676,7 @@ pure-policy, real-kernel namespace and local driver checks; the collector is not
 live Docker/Colima evidence. No new executor, fake executable or injected row is added.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is supplementary compilation-only evidence; phase 29 owns native
+Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native
 runtime acceptance. All four host-static commands pass on the same 1177-file source
 snapshot, verified in both trees before and after every command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -2763,7 +2764,7 @@ All 678 focused ownership, Colima, authority/export, documentation and portabili
 cases pass.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is supplementary compilation-only evidence; phase 29 owns native
+Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native
 runtime acceptance. All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after every command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -2855,7 +2856,7 @@ injected row or production testing branch is added. Collectors are local driver
 evidence, not live Docker/Colima acceptance.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is supplementary compilation-only evidence; phase 29 owns native
+Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native
 runtime acceptance. All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after every command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -2952,7 +2953,7 @@ testing branch is added. Existing collectors remain local driver evidence, not l
 Docker/Colima acceptance. The export inventory pins the real owned refresh producer.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is supplementary compilation-only evidence; phase 29 owns native
+Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native
 runtime acceptance. All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after every command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -3054,7 +3055,7 @@ protected-store effects and local collector checks, not live Colima acceptance.
 
 All 705 focused ownership, Colima, authority/export, documentation and portability
 cases pass. All-component builds with tests enabled pass in core and demo on Linux
-and native Windows. Windows is supplementary compilation-only evidence; phase 29
+and native Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md)
 owns native runtime acceptance. All four host-static commands pass on the same
 1178-file source snapshot, verified in both trees before and after every command.
 The gate host is hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -3144,7 +3145,7 @@ pass. No new executor, fake executable, injected row or production testing branc
 is added. Existing collectors are local driver checks, not live Colima acceptance.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is supplementary compilation-only evidence; phase 29 owns native
+Windows. Windows is supplementary compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) owns native
 runtime acceptance. All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after every command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -3242,7 +3243,7 @@ claim or live Colima acceptance is added.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
 Windows. Windows supplies compilation-only evidence; native runtime acceptance stays
-with phase 29. All four host-static commands pass on the same 1178-file source
+with the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after each command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
 6.18.54.1-microsoft-standard-WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 and Poetry
@@ -3329,7 +3330,7 @@ expanded native driver case and all 707 focused ownership, Colima, authority/exp
 documentation and portability checks pass.
 
 All-component builds with tests enabled pass in core and demo on Linux and native
-Windows. Windows is compilation-only evidence; phase 29 retains native runtime
+Windows. Windows is compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) retains native runtime
 acceptance. All four host-static commands pass on the same 1178-file source
 snapshot, verified in both trees before and after each command. The gate host is
 hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under WSL2, Linux
@@ -3449,7 +3450,7 @@ both native host families. No public naming-policy function or authority is adde
 Both targeted boundary checks, the production-scanner inventory and all 709 focused ownership, Colima, authority/export,
 documentation and portability checks pass. All-component builds with tests enabled
 pass in core and demo on Linux and native Windows. Windows is compilation-only
-evidence; phase 29 still owns native runtime acceptance.
+evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) still owns native runtime acceptance.
 
 All four host-static commands pass on one frozen 1180-file snapshot, verified in
 both trees before and after each command. The gate host is hostbootstrap-linux-d,
@@ -3542,7 +3543,7 @@ single-start assertions and earlier bounded-release refusals remain passing.
 All twelve targeted policy/import/native-driver checks and all 719 focused ownership,
 Colima, authority/export, documentation, portability and source-root-scanning checks
 pass. Both workspaces build with tests enabled on Linux and native Windows. Windows
-supplies compilation-only evidence; phase 29 retains native runtime acceptance.
+supplies compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) retains native runtime acceptance.
 
 All four host-static commands pass on one frozen 1182-file source snapshot, verified
 in both trees before and after every command. The gate host is hostbootstrap-linux-d,
@@ -3666,7 +3667,7 @@ phase's canonical source-home citation point at the one actual declaration owner
 All three targeted package/source/export guards and all 767 focused effect,
 ownership, Colima, authority/export, documentation, portability and source-scanning
 checks pass. Both workspaces build with tests enabled on Linux and native Windows.
-Windows supplies compilation-only evidence; phase 29 retains native runtime
+Windows supplies compilation-only evidence; the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md) retains native runtime
 acceptance.
 
 All four host-static commands pass on one frozen 1182-file source snapshot,
@@ -3759,7 +3760,7 @@ ColimaSpec cases `the owning driver is private and exposes no HostConfig wrapper
 `ImportColimaOwnership.hs`, pass. All three targeted cases and all 769 focused ownership, Colima,
 effect, authority/export, documentation, portability and source-scanning checks pass. Both
 workspaces build with tests enabled on Linux and Windows. Windows supplies compile-only evidence;
-native runtime acceptance remains owed by the host-portability phase. The complete public Apple
+native runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). The complete public Apple
 toolchain chain still requires Apple Silicon acceptance.
 
 All four host-static commands pass on one frozen 1183-file source snapshot, verified in both
@@ -3834,7 +3835,7 @@ documentation, portability and production-scanning checks pass. BudgetSpec's fiv
 private provider-wall settlement cases continue to exercise migrated, zero-epoch, WSL, ordinary
 Colima and non-owning observations against the same constructors. Both workspaces build with
 tests enabled on Linux and native Windows. Windows supplies compilation-only evidence; native
-runtime acceptance remains owed by the host-portability phase.
+runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 
 All four host-static commands pass on one frozen 1185-file source snapshot, checked in both
 trees before and after each command. The gate host is hostbootstrap-linux-d, Ubuntu 24.04.5
@@ -3912,7 +3913,7 @@ All ten targeted cases and all 840 focused budget, ownership, Colima, effect, au
 documentation, portability and production-scanning checks pass. Existing native ownership cases
 continue to use their real protected-store transactions. Both workspaces build with tests enabled
 on Linux and Windows. Windows supplies compilation-only evidence; native runtime acceptance
-remains owed by the host-portability phase. Static checks do not claim to execute the complete
+remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). Static checks do not claim to execute the complete
 public Apple toolchain chain, whose live confirmation remains Apple Silicon acceptance.
 
 All four host-static commands pass on one frozen 1185-file source snapshot, checked in both
@@ -3987,8 +3988,8 @@ agree with the actual source. The providers phase's deferred evidence paths reta
 All six targeted package/type/inventory checks and all 841 focused budget, ownership, Colima,
 effect, authority/export, documentation, portability, production-scanning and fixture-inventory
 checks pass. Both workspaces build with tests enabled on Linux and native Windows. Windows
-supplies compilation-only evidence; native runtime acceptance remains owed by the host-portability
-phase. The complete owned static Colima joins and public Apple execution chain are separate scopes.
+supplies compilation-only evidence; native runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
+The complete owned static Colima joins and public Apple execution chain are separate scopes.
 
 All four host-static commands pass on one frozen 1185-file source snapshot, verified in both trees
 before and after each command. The gate host is hostbootstrap-linux-d, Ubuntu 24.04.5 x86_64 under
@@ -4067,7 +4068,7 @@ with the actual private driver and opaque public boundary.
 All six targeted checks and all 842 focused budget, ownership, Colima, effect, authority/export,
 documentation, portability, production-scanning and fixture-inventory checks pass. Both workspaces
 build with tests enabled on Linux and native Windows. Windows supplies compilation-only evidence;
-native runtime acceptance remains owed by the host-portability phase. Complete owned static joins and
+native runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). Complete owned static joins and
 the public Apple execution chain remain separate scopes.
 
 All four host-static commands pass on one frozen 1187-file source snapshot, verified in both trees
@@ -4150,7 +4151,7 @@ private-package diagnostic. Registration, live-definition and the closed driver 
 All eight targeted checks and all 845 focused budget, ownership, Colima, effect, authority/export,
 documentation, portability, production-scanning and fixture-inventory checks pass. Both workspaces
 build with tests enabled on Linux and native Windows. Windows supplies compilation-only evidence;
-native runtime acceptance remains owed by the host-portability phase. Complete owned static joins
+native runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). Complete owned static joins
 are the static settlement sprint's scope; the public Apple execution chain remains Apple Silicon acceptance.
 
 All four host-static commands pass on one frozen 1187-file source snapshot, verified in both trees
@@ -4233,7 +4234,7 @@ pass. Canonical budgeting and ownership documentation state the same private pro
 All thirteen targeted checks and all 855 focused budget, ownership, Colima, effect, authority/export,
 documentation, portability, production-scanning and fixture-inventory checks pass. Both workspaces
 build with tests enabled on Linux and native Windows. Windows supplies compilation-only evidence;
-native runtime acceptance remains owed by the host-portability phase. Native fixture result
+native runtime acceptance remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md). Native fixture result
 retention and complete owned static joins remain separate sprint scopes.
 
 All four host-static commands pass on one frozen 1189-file source snapshot, verified in both trees
@@ -4299,7 +4300,7 @@ They retain the observed toolchain paths and fingerprint or actual Brew/Python e
 pure descriptive projections of those same results. CoverageManifest declares both cases against
 the POSIX native fixture capability. The alternative branch calls the actual unsupported backend
 and checks its protocol and result; it creates no ready toolchain. Native Windows compilation
-passes, while execution on that host remains owed by host-portability acceptance.
+passes, while execution on that host remains owed by the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 
 The source/export case pins the actual retained-result signature, native walk, rendering and
 settlement, plus all three dispositions of the unchanged pure projection. ImportColimaResolverTesting.hs
@@ -5544,8 +5545,10 @@ substrate; its route through the cluster backend and that backend's bounded exec
 Dated evidence: on 2026-08-17, Windows 11 Home 10.0.26200 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0
 passed `cabal test all --ghc-options=-Werror` from `core/` host-native at 1,877/1,877 in 211.76 seconds.
 That historical total predates the shared native client fixture. Current cross-host evidence and fixed
-case-family accounting are recorded by the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md).
+case-family accounting are recorded by the three acceptance phases, each on its own machine: the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), the
+[NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md), and the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 
 #### Remaining Work
 
@@ -11723,7 +11726,7 @@ The same fully qualified case also passed through the assembled core test compon
 On 2026-12-15, the unfiltered core gate run in the dedicated x86_64 Ubuntu 24.04.5 CPU guest passed all 6,123 core cases in
 5985.90 seconds, with the live provider confirmation on.
 
-On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all, with the live provider confirmation on). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 29.6 owns the repair of the suite's open-file appetite. At 20:39 EST the bare core executable built in that checkout installed its identity into a fresh run directory outside the checkout and ran `hostbootstrap test run cluster-live` (run `run-26dd4494797`): the read-only status, the refused second generation, the refused wrong-generation retirement and the kubectl version probe all held, the report read 1/1 passed, and the run took 56.9 seconds. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 4686c0a65bfc5e3bf79b3026be2cab7c1a4764c571972a3159c210bc7e8c5597. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to 67204bfd6b426461c70a2b4c55605e1d0f5b7d635500629e4c1f59a2cf2bcdb5 without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
+On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all, with the live provider confirmation on). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 25.31 owns the repair of the suite's open-file appetite. At 20:39 EST the bare core executable built in that checkout installed its identity into a fresh run directory outside the checkout and ran `hostbootstrap test run cluster-live` (run `run-26dd4494797`): the read-only status, the refused second generation, the refused wrong-generation retirement and the kubectl version probe all held, the report read 1/1 passed, and the run took 56.9 seconds. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 4686c0a65bfc5e3bf79b3026be2cab7c1a4764c571972a3159c210bc7e8c5597. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to 67204bfd6b426461c70a2b4c55605e1d0f5b7d635500629e4c1f59a2cf2bcdb5 without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
 
 #### Remaining Work
 
@@ -11755,17 +11758,238 @@ On 2026-12-16 the declared gate was re-run over the covered source, whose cabal 
 
 None.
 
+### Sprint 16.123: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds (109 minutes of wall time with the build) in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0, kubectl 1.36.1, Helm 4.3.1) with the soft open-file limit at 1,048,576 and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host` set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). The bare core binary's `hostbootstrap test run cluster-live`, with its installed identity from a scratch run directory in the guest, reported 1/1 passed (run `run-aabead1a4a74`) in 77.75 seconds of wall time, with no residual containers before or after. `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` passed on the desktop (1 case in 26.19 seconds). No source covered by this phase was edited during these runs; the Phase 16 covers digest measured 15a864f46b63c089bba9e61672c41bae5ae1964ba5415004a1d1b050e77368fd after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.124: Recover a Kind cluster with an owned exposure relay [Done]
+
+**Status**: Done
+**Production modules**: `HostBootstrap.Cluster.Backend` and `HostBootstrap.Cluster.Ownership` (2; cap 3)
+**Sprint budget**: one recovery adapter correction and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+A recovered Kind release recognizes its cluster's separate exposure record and removes the exact owned
+relay before releasing the cluster's nodes. The retained claim, declared node set, and actual container
+identities constrain both operations.
+
+#### Deliverables
+
+- Verify the cluster claim and the declared node records under the protected entry. When a relay is
+  recorded, compare the cluster label inventory with exact-name lookups of every declared node and
+  verify each present node's bound identity before removing that relay.
+- Apply the existing routed fence and identity-checked exposure release inside the same entry, then
+  release the recovered nodes. Reject foreign records and replacement nodes before a destructive call.
+- Exercise a recovered cluster with a live relay, replacement nodes with and without the cluster
+  label, an extra node, and an idempotent retry.
+
+#### Validation
+
+On 2026-12-19 UTC the worked demo's migrated Down refused the stored cluster claim or node set.
+The cluster's protected claim matched the source child plan and its bound container ID matched
+the running control plane. The exact sibling exposure record was present and the recovered-node
+inventory treated it as a node. The registry stayed ready and its protected bytes were unchanged.
+[Sprint 24.99](phase-24-worked-demo.md#sprint-2499-the-demo-adopts-the-managed-registry-record-done)
+records the live observation.
+
+The native focused selection passed all four cases in 25.32 seconds. The recovered release
+verified exact node identities with the exposure record present, refused a replaced or extra node
+without mutating the relay or the records, then removed the real fixture relay before the exact
+node and passed a second release. The retained ordinary release and sealed export checks passed.
+The isolated foreign-identity mutation control passed in 17.25 seconds. The warning-clean bare
+`hostbootstrap` executable built from the same candidate. `fourmolu --mode check` passed on the
+two changed modules and the recovery regression case.
+
+On the first full-gate candidate, the isolated cluster-ownership control passed in 20.33 seconds. The bare
+executable matched SHA-256 `b9e5529c7a0350f610504cbd846e3152a5a75bd2c4ce43264f8267f9ed3ba517` on
+the native host and dedicated Linux CPU guest. From an empty guest scratch directory with the
+installed identity, `hostbootstrap test init` and `hostbootstrap test run cluster-live` both
+exited 0. Run `run-109ba3c3ff4` passed its one declared case against Kubernetes 1.36.1, detected an
+attempt to retire another generation, then observed the cluster absent. The guest Docker inventory
+was empty before and after. The live sequence ran from 08:31:27 to 08:32:22 UTC on 2026-12-19.
+The full core gate started at 08:31:27 UTC on the byte-matched native snapshot, with an inherited
+open-file soft limit of 524,288. All 6,331 core cases passed in 4,452.10 seconds, the core-prefix and
+source-inventory controls passed, and the command exited 0 at 09:47:28 UTC. The opt-in provider
+check reported that live confirmation was absent. This run covers the first full-gate candidate.
+
+Review during that run identified another replacement case. Docker's cluster-label listing can
+omit a container at a declared node name. The recovery check now compares that listing with
+exact-name observations of all declared nodes under the same protected entry. The recovery fixture
+also requires refusal with both the relay and protected records intact when the replacement appears
+only in the exact-name lookup.
+
+The exact recovery case was run with the revised fixture and the previous adapter in a separate
+native source snapshot. It failed in 9.88 seconds at the protected-record comparison. The relay
+record had disappeared and a routed cleanup fence had been written before the node refusal.
+The same case passed in 14.17 seconds after restoring the corrected adapter. The isolated
+cluster-ownership control also passed in 35.75 seconds on the corrected source. A fresh
+warning-clean bare executable built from that snapshot, and Fourmolu passed for both production
+modules and the two changed test files.
+
+The corrected bare binary matched SHA-256
+`8bc3c7e9dfb8cbc2eb1172e1db30b46982be69f418166f2307d01d40be76ef49` on the native host and the
+Linux CPU guest. From a fresh guest directory, the installed-identity entry, `hostbootstrap test init`,
+and `hostbootstrap test run cluster-live` completed from 09:45:30 to 09:46:39 UTC on 2026-12-19.
+Run `run-5147d4df63d` passed its one case against Kubernetes 1.36.1. It refused the other generation,
+then confirmed the cluster absent. The guest's Docker inventory was empty before and after.
+
+The corrected candidate's full `cabal test all` started at 09:47:46 UTC with the native open-file
+soft limit of 524,288. Its 6,331 core case IDs were unique, and the private snapshot and working tree
+both measured Phase 16 digest `fca39ae2b0da7e8e4beaad05b63423d1b5fb40ccf4c7bcc1acbb62e1e2ad0f31`.
+The command exited 1 at 11:25:24 UTC. It completed all 6,331 core cases in 5,538.55 seconds with
+one failure, `hostbootstrap-core.ClusterBackendSpec.no program written in another language.release
+resumes only through actual node observations and the shared removal primitive`. The source guard
+expected `observeOwnedNode` directly inside `releaseClusterNodes`. It now follows both callers into
+the shared observation and checks the actual node lookup, protected record read, and standing
+classification. The core-prefix and source-inventory controls both passed, and the opt-in provider
+check reported that live confirmation was absent.
+
+The exact source-guard case then passed in 0.44 seconds, completing the sweep. The unfiltered
+confirmation ran from 11:27:17 to 13:04:29 UTC on 2026-12-19 over Phase 16 digest
+`a4ca6406c6ec3fb008176cc2eb3d925ec3ee6e733a14238d93a9d0ce1f29469f`. All 6,331 core cases
+passed in 5,708.73 seconds. The core-prefix and source-inventory controls passed, and the opt-in
+provider component reported that live confirmation was absent. The full command exited 0.
+The isolated cluster-ownership control passed in 33.68 seconds. On the Linux CPU guest, the bare
+`hostbootstrap test run cluster-live` confirmation passed 1 of 1 as `run-a9b4db4a08f` from an installed
+identity in a fresh directory. The sequence ran from 11:26:46 to 11:28:01 UTC. The native and guest
+executables had the same SHA-256 as the previous live run, and the guest Docker inventory was empty
+before and after.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.125: Qualify the complete prepared wall gate and budget [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs`
+**Production modules**: `HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Budget.Internal` (2; cap 3)
+**Sprint budget**: one prepared wall interface adoption; at most 100 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+A provider wall backend can check its exact journal reservation and complete budget before touching the
+wall. The wall's own epoch remains distinct from the journal fence. The worked demo's WSL adapter
+consumes this boundary, including the storage ceiling that its managed file cannot express.
+
+#### Deliverables
+
+- Check the same gate lineage before a provider effect and before settling its result.
+- Retain the canonical resource budget in the prepared wall call and its exact comparison.
+- Re-run this phase's declared gate on the covered candidate.
+
+#### Validation
+
+Run the provider wall settlement controls, the unfiltered core suite, the isolated cluster ownership control,
+and the bare `cluster-live` selector with a locally installed identity.
+
+On 2026-12-19 the focused provider wall, Windows adapter and export selection passed all 19 cases in
+12.19 seconds on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0. The isolated
+`cluster-ownership-controls` test passed in 16.74 seconds and detected the compiled foreign-identity mutation.
+The candidate's warning-clean bare executable had matching SHA-256
+`653a22ca3bbd562a652515284d004cf7f8820b9281aa6e8ccdf098f1311159e1` on the desktop and dedicated Linux CPU
+guest. With its installed identity in a fresh directory on that guest, `hostbootstrap test init` followed by
+`hostbootstrap test run cluster-live` passed 1 of 1 as `run-21889722e0d3`, from 18:26:56 to 18:27:44 UTC.
+It observed the cluster before and after its exact release on Kubernetes 1.36.1. The guest's Docker inventory
+was empty before and after. The unfiltered core gate started at 18:26:29 UTC on the byte-matched native
+candidate at soft open-file limit 524,288. Both copies measured covers digest
+`c51f18319ab105463357f2ec6485f0e5bf8d6a2c4246abcbca0ce2945579f8dc`.
+
+The first sweep ended at 19:28:13 UTC with 6,332 of 6,333 core cases passing in 3,696.29 seconds.
+The private budget import guard still listed only the budget facade and Colima. The guard now admits the
+exact WSL adapter alongside Colima and checks that neither adapter imports the prepared call or reservation
+constructors. WSL reads the prepared budget through a private descriptive projection. Cabal stopped before
+the provider-live, core-prefix, and source-inventory components, so those components remained owed.
+
+The repaired import guard passed on its own in 1.02 seconds. The components left unrun then passed:
+`hostbootstrap-provider-live-linux-cpu` reported its optional live confirmation was unrequested,
+`core-prefix-controls` passed 1 of 1 in 45.09 seconds, and `source-inventory-controls` passed 3 of 3.
+The isolated cluster-ownership control passed again in 15.03 seconds. The candidate and working tree both
+measured covers digest `4f222195866a3d5d69e45d4e5edfd7fb2e0f0ec64fed487d8672d638df4f5b67`.
+
+The repaired bare executable matched SHA-256
+`4ae281f5107bf4419443656a43ee72d1c1445449f6e7258f75f0dcf79bfc69d2` on the desktop and CPU guest. The
+guest's fresh installed-identity run `run-25218f6d761a` passed `cluster-live` 1 of 1 from 19:32:52 to
+19:33:44 UTC with both wrong-generation refusals, exact cluster absence and an empty Docker inventory.
+The unfiltered core confirmation ran on the matching native candidate from 19:32:50 to 20:41:48 UTC.
+All 6,333 core cases passed in 4,077.66 seconds. Core-prefix passed 1 of 1 in 45.12 seconds, source-inventory
+passed 3 of 3, and the optional provider fixture reported its live lane was unrequested. The command exited 0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.126: Refresh wall evidence after prepared provider adoption [Active]
+
+**Status**: Active
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+Refresh the gate evidence for the covered prepared provider reconciliation interface. The interface supplies
+its own retained preparation to the WSL owner, which uses the previously validated wall budget boundary.
+
+#### Deliverables
+
+A current complete gate receipt after the provider preparation changes.
+
+#### Validation
+
+Re-run the full core suite, cluster mutation control, and the bare `cluster-live` selector on linux-cpu.
+
+#### Remaining Work
+
+Run the declared gate on the adopted provider interface and record the covered digest.
+
 ## Recorded runs
 
-These dated rows cover the commands and inputs recorded at the time. The current gate additionally
-requires the open qualifications above.
+These dated rows cover the commands and inputs recorded at the time. The header records the
+evidence for the current scope.
 
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0) and its dedicated x86_64 Ubuntu 24.04.5 Linux CPU guest (Linux 6.8.0-151, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0 and Kubernetes 1.36.1) ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from the byte-matched native `core/` at soft open-file limit 524,288 (6,333 of 6,333 core cases in 4,077.66 s, both quality controls passed, optional live provider confirmation unrequested), `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` (1/1 in 15.03 s), and bare `hostbootstrap test run cluster-live` on the guest with its installed identity (`run-25218f6d761a`, 1/1, verified cluster absence) ; pass ; covers 4f222195866a3d5d69e45d4e5edfd7fb2e0f0ec64fed487d8672d638df4f5b67
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0) with its dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0 and Kubernetes 1.36.1) ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from the byte-matched native `core/` at open-file soft limit 524,288 (6,331 of 6,331 core cases in 5,708.73 s, both quality controls passed, opt-in provider confirmation absent), `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` (1/1 in 33.68 s), and bare `hostbootstrap test run cluster-live` on the guest with its installed identity (`run-a9b4db4a08f`, 1/1, verified cluster absence) ; pass ; covers a4ca6406c6ec3fb008176cc2eb3d925ec3ee6e733a14238d93a9d0ce1f29469f
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-aabead1a4a74`, 1/1 passed in 77.75 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers 15a864f46b63c089bba9e61672c41bae5ae1964ba5415004a1d1b050e77368fd
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-2fd9941cfd40`, 1/1 passed in 39.5 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers ecda34c113b956be80efb20fe5c39cb3e8f2adf729a8b9278ce987e16832605f
 **Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` (6077 of 6077 cases in 4,687 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-6beb01422e13`, 1/1 passed) ; pass ; covers b52e8584fee96a05ca1f82119e5226cb2da100a52b60670f4633b8266943775f
 **Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-26dd4494797`, 1/1 passed in 56.9 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers 67204bfd6b426461c70a2b4c55605e1d0f5b7d635500629e4c1f59a2cf2bcdb5
 
 ## Remaining Work
 
-None.
+- Sprint 16.126 owes the phase gate after the covered prepared provider interface changes.
 
 ## Documentation Requirements
 

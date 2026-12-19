@@ -300,11 +300,9 @@ import HostBootstrap.Protected (
     compareAndDeleteProtectedRecord,
     compareAndSwapProtectedRecord,
     mkRecordKey,
-    mkRecordSegment,
     openProtectedStore,
     protectedErrorMessage,
     readProtectedRecord,
-    recordTupleSeparator,
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile (
@@ -616,7 +614,7 @@ clusterCallTarget name stateDirectory nodes configPath configDigest owner
                     addresses = do
                         _ <- Owned.ownedClusterRecordKey owned
                         _ <- traverse (Owned.ownedNodeRecordKey owned) workers
-                        clusterExposureRecordKey name
+                        Owned.clusterExposureRecordKey name
                  in case addresses of
                         Left failure -> invalid (protectedErrorMessage failure)
                         Right _ -> Right (ClusterCallTarget stateDirectory owned)
@@ -975,7 +973,8 @@ releaseRetainedClusterWithFence cfg retained gate recoveredOwner =
                                 Nothing -> pure (Right ())
                                 Just _ -> fmap (either (Left . ownershipFailure) Right) (Owned.verifyRecoveredOwnedCluster cfg session key owned)
                             admitted <- either (pure . Left) (const (admitClusterCleanupFence session gate)) verified
-                            case admitted of
+                            exposureReleased <- either (pure . Left) (const (releaseRecoveryExposure session owned)) admitted
+                            case exposureReleased of
                                 Left failure -> pure (Right (Left failure))
                                 Right () -> do
                                     released <- releaseClusterAfterExposureUsing (isJust recoveredOwner) cfg session key owned
@@ -992,6 +991,13 @@ releaseRetainedClusterWithFence cfg retained gate recoveredOwner =
                     pure $ case outcome of
                         Left failure -> Left (Failure (FailureDetail "release retained cluster" (protectedErrorMessage failure) ReprobeBeforeRetry))
                         Right result -> result
+
+    releaseRecoveryExposure :: ProtectedSession session -> Owned.OwnedCluster -> IO (Either ReconcileError ())
+    releaseRecoveryExposure session owned = case recoveredOwner of
+        Nothing -> pure (Right ())
+        Just _ -> case Owned.clusterExposureRecordKey (Owned.ownedClusterName owned) of
+            Left failure -> pure (storeExposureFailure "open recovered exposure record" failure)
+            Right key -> releaseRecordedExposureUnder cfg (Owned.ownedClusterName owned) session key
 
 {- | Record the greatest routed cleanup fence while holding the cluster ownership lock.
 A target can reject an older request after observing its successor; coordination
@@ -1038,7 +1044,7 @@ releaseClusterAfterExposureUsing ::
     Owned.OwnedCluster ->
     IO (Either Owned.ClusterOwnershipFault (Either Text Owned.ClusterReleaseOutcome))
 releaseClusterAfterExposureUsing recovered cfg session key owned =
-    case clusterExposureRecordKey (Owned.ownedClusterName owned) of
+    case Owned.clusterExposureRecordKey (Owned.ownedClusterName owned) of
         Left failure -> pure (Left (Owned.ClusterOwnershipStore failure))
         Right exposureKey -> do
             exposure <- readProtectedRecord session exposureKey
@@ -1884,7 +1890,7 @@ observeRecordedClusterExposure cfg stateDirectory name service
     | not (safeClusterName name) = pure (invalid "the cluster name is outside the portable alphabet")
     | not (validExposureService service) = pure (invalid "the service identity is invalid or unbounded")
     | otherwise = do
-        case clusterExposureRecordKey name of
+        case Owned.clusterExposureRecordKey name of
             Left failure -> pure (storeExposureFailure operation failure)
             Right key -> do
                 recorded <- doesFileExist (stateDirectory </> "store.identity")
@@ -1945,7 +1951,7 @@ releaseRecordedClusterExposureFenced cfg plan gate = case admittedCleanupCluster
 
 releaseRecordedClusterExposureWithFence :: HostConfig -> ClusterPlan -> Maybe PreparedGate -> IO (Either ReconcileError ())
 releaseRecordedClusterExposureWithFence cfg plan gate =
-    case clusterExposureRecordKey (clusterName plan) of
+    case Owned.clusterExposureRecordKey (clusterName plan) of
         Left failure -> pure (storeExposureFailure "open recorded exposure record" failure)
         Right key -> do
             opened <- openProtectedStore stateDirectory
@@ -1959,7 +1965,7 @@ releaseRecordedClusterExposureWithFence cfg plan gate =
                                 admitted <- admitClusterCleanupFence session gate
                                 case admitted of
                                     Left failure -> pure (Right (Left failure))
-                                    Right () -> Right <$> releaseRecorded session key
+                                    Right () -> Right <$> releaseRecordedExposureUnder cfg (clusterName plan) session key
                             )
                     pure $ case released of
                         Left failure -> storeExposureFailure "lock recorded exposure" failure
@@ -1969,37 +1975,39 @@ releaseRecordedClusterExposureWithFence cfg plan gate =
         KindDriver -> "kind"
         NvkindDriver -> "nvkind"
     stateDirectory = dataPath plan </> "cluster" </> driverName </> "state"
-    releaseRecorded :: ProtectedSession session -> RecordKey -> IO (Either ReconcileError ())
-    releaseRecorded session key = do
-        observed <- readProtectedRecord session key
-        case observed of
-            Left failure -> pure (storeExposureFailure "read recorded exposure" failure)
-            Right Nothing -> pure (Right ())
-            Right (Just protected) -> case parseExposureRecord (protectedRecordBytes protected) of
-                Left reason -> pure (recordedConflict reason)
-                Right record -> do
-                    openedRelay <- openRecordedRelay ReleaseRecordedRelay "release recorded cluster exposure" cfg record
-                    case openedRelay of
-                        Left refusal -> pure (Left refusal)
-                        Right Nothing -> forget session key protected
-                        Right (Just identity) -> do
-                            removed <- successfulCommand cfg (hostCommand Docker ["container", "rm", "--force", Text.unpack identity])
-                            case removed of
-                                Left refusal -> pure (Left refusal)
-                                Right output
-                                    | output /= Text.unpack identity <> "\n" -> pure (exposureFailure "remove recorded exposure relay" "the runtime returned an unexpected removal report" ReprobeBeforeRetry)
-                                    | otherwise -> do
-                                        remaining <- listRelayByIdentity cfg identity
-                                        case remaining of
-                                            Left refusal -> pure (Left refusal)
-                                            Right True -> pure (recordedConflict "the relay identity remains after removal")
-                                            Right False -> forget session key protected
-    forget :: ProtectedSession session -> RecordKey -> ProtectedRecord -> IO (Either ReconcileError ())
-    forget session key protected = do
+
+-- | Release the recorded relay inside the caller's fenced cluster entry.
+releaseRecordedExposureUnder :: HostConfig -> String -> ProtectedSession session -> RecordKey -> IO (Either ReconcileError ())
+releaseRecordedExposureUnder cfg name session key = do
+    observed <- readProtectedRecord session key
+    case observed of
+        Left failure -> pure (storeExposureFailure "read recorded exposure" failure)
+        Right Nothing -> pure (Right ())
+        Right (Just protected) -> case parseExposureRecord (protectedRecordBytes protected) of
+            Left reason -> pure (recordedConflict reason)
+            Right record -> do
+                openedRelay <- openRecordedRelay ReleaseRecordedRelay "release recorded cluster exposure" cfg record
+                case openedRelay of
+                    Left refusal -> pure (Left refusal)
+                    Right Nothing -> forget protected
+                    Right (Just identity) -> do
+                        removed <- successfulCommand cfg (hostCommand Docker ["container", "rm", "--force", Text.unpack identity])
+                        case removed of
+                            Left refusal -> pure (Left refusal)
+                            Right output
+                                | output /= Text.unpack identity <> "\n" -> pure (exposureFailure "remove recorded exposure relay" "the runtime returned an unexpected removal report" ReprobeBeforeRetry)
+                                | otherwise -> do
+                                    remaining <- listRelayByIdentity cfg identity
+                                    case remaining of
+                                        Left refusal -> pure (Left refusal)
+                                        Right True -> pure (recordedConflict "the relay identity remains after removal")
+                                        Right False -> forget protected
+  where
+    forget protected = do
         deleted <- compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion protected))
         pure (either (storeExposureFailure "forget recorded exposure") (const (Right ())) deleted)
     recordedConflict reason =
-        Left (Conflict (ConflictDetail (Text.pack (clusterName plan)) "canonical exposure ownership record" "changed exposure ownership record" reason))
+        Left (Conflict (ConflictDetail (Text.pack name) "canonical exposure ownership record" "changed exposure ownership record" reason))
 
 openRecordedRelay :: RecordedRelayPurpose -> Text -> HostConfig -> ExposureRecord -> IO (Either ReconcileError (Maybe Text))
 openRecordedRelay purpose operationName cfg record = do
@@ -2386,12 +2394,7 @@ exposureTarget prepared =
         (preparedExposureOwner prepared)
 
 exposureRecordKey :: PreparedClusterExposure scope planId clusterId clusterFrame -> Either ProtectedError RecordKey
-exposureRecordKey = clusterExposureRecordKey . preparedExposureClusterName
-
-clusterExposureRecordKey :: String -> Either ProtectedError RecordKey
-clusterExposureRecordKey name = do
-    cluster <- mkRecordSegment ("cluster:" <> Text.pack name)
-    mkRecordKey (cluster <> recordTupleSeparator <> "exposure")
+exposureRecordKey = Owned.clusterExposureRecordKey . preparedExposureClusterName
 
 renderExposureRecord :: ExposureRecord -> ByteString.ByteString
 renderExposureRecord = TextEncoding.encodeUtf8 . Text.pack . show

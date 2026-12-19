@@ -1,4 +1,6 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 
 {- | The production WSL lane: the current user's @%UserProfile%\\.wslconfig@.
 
@@ -21,10 +23,47 @@ module HostBootstrap.Wsl2.GlobalWall.Windows (
     windowsGlobalWallSupported,
     applyCurrentUserGlobalWall,
     restoreCurrentUserGlobalWall,
+    applyCurrentUserGlobalWallObserved,
+    withWslProviderWallSettlement,
+    restoreCurrentUserWslProviderWall,
+    restoreWslProviderWallAt,
 )
 where
 
+import Control.Monad (join, unless)
+import Data.Bifunctor (first)
+import qualified Data.ByteString.Char8 as ByteString
+import Data.Text (Text)
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Text
+import HostBootstrap.Cluster.Budget (
+    LiveProviderWall,
+    PreparedProviderWallCall,
+    Wsl2Provider,
+    providerWallCallArgs,
+    settleProviderWallCall,
+ )
+import HostBootstrap.Cluster.Budget.Internal (
+    WallAcquireObservation (WallAlreadyExact, WallApplied),
+    WslGlobalWallLease (WslGlobalWallLease),
+    preparedProviderWallBudget,
+    validatePreparedProviderWallGate,
+    withProviderWallSettlementPermitFromObservation,
+ )
+import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget, wsl2SizingArgsForBudget)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation)
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
+import HostBootstrap.Reconcile (
+    ConflictDetail (ConflictDetail),
+    FailureDetail (FailureDetail),
+    PreparedOperation,
+    PreparedPreconditions,
+    ProviderResource,
+    ReconcileError (Conflict, Failure),
+    RecoveryDisposition (DoNotRetry),
+ )
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
+import qualified HostBootstrap.Wsl2.GlobalWall as Wall
 import HostBootstrap.Wsl2.GlobalWall.Host
 import HostBootstrap.Wsl2.GlobalWall.Location (openHostWallLocation)
 import System.Environment (lookupEnv)
@@ -52,6 +91,100 @@ restoreCurrentUserGlobalWall ::
 restoreCurrentUserGlobalWall request =
     withCurrentUserWall $ \location ->
         restoreGlobalWall ownershipRowForHost location request
+
+applyCurrentUserGlobalWallObserved ::
+    ProviderStartProjectionAuthority ->
+    CurrentUserWallRequest ->
+    IO (Either HostWallError (AppliedWslConfigFile, Bool))
+applyCurrentUserGlobalWallObserved ProviderStartProjectionAuthority request =
+    withCurrentUserWall $ \location -> applyGlobalWallWithStatus ownershipRowForHost location request
+
+{- | Settle a wall only from the exact provider preparation and admitted budget.
+The owning backend supplies the native provider binding and applies the
+returned request at its wall location after validating native ownership.
+-}
+withWslProviderWallSettlement ::
+    ProviderStartProjectionAuthority ->
+    Text ->
+    ResourceBudget ->
+    PreparedProviderWallCall scope planId budgetId Wsl2Provider capabilityId wallSpecId reservationId fence ->
+    PreparedGate ->
+    PreparedOperation scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+    PreparedPreconditions scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+    (CurrentUserWallRequest -> IO (Either HostWallError (AppliedWslConfigFile, Bool))) ->
+    (forall epoch. LiveProviderWall scope planId Wsl2Provider wallSpecId epoch fence -> result) ->
+    IO (Either ReconcileError result)
+withWslProviderWallSettlement ProviderStartProjectionAuthority owner expectedBudget call gate operation preconditions apply consume =
+    case request of
+        Left err -> pure (Left err)
+        Right wanted -> do
+            observed <- apply wanted
+            pure $ do
+                (applied, alreadyExact) <- first wallFailure observed
+                let epoch = Wall.persistedFenceValue (appliedWslConfigRecord applied)
+                    observation = if alreadyExact then WallAlreadyExact epoch else WallApplied epoch
+                join $
+                    withProviderWallSettlementPermitFromObservation call gate operation preconditions observation $ \permit ->
+                        settleProviderWallCall call permit consume
+  where
+    request = do
+        validatePreparedProviderWallGate gate call
+        expectedArgs <- first (wallFailure . HostWallUnsupported) (wsl2SizingArgsForBudget expectedBudget)
+        unless (preparedProviderWallBudget call == expectedBudget && providerWallCallArgs call == expectedArgs) $
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        (preparedGateOperation gate)
+                        "the complete WSL budget retained by the provider declaration"
+                        "a different reserved WSL wall specification"
+                        "reserve the wall from this provider's admitted resource envelope"
+                    )
+                )
+        first wallFailure (wslProviderWallRequest owner expectedArgs)
+
+wslProviderWallRequest :: Text -> [String] -> Either HostWallError CurrentUserWallRequest
+wslProviderWallRequest owner args =
+    mkCurrentUserWallRequest
+        (Text.encodeUtf8 owner)
+        "hostbootstrap/wsl-provider-wall/v1"
+        "hostbootstrap/wsl-provider-wall/reservation/v1"
+        "hostbootstrap/wsl-provider-wall/receipt/v1"
+        (map ByteString.pack args)
+
+{- | Re-enter the native provider owner's wall in a later invocation. The
+durable record supplies the epoch only after verifying the whole request.
+-}
+restoreCurrentUserWslProviderWall ::
+    ProviderStartProjectionAuthority ->
+    Text ->
+    ResourceBudget ->
+    PreparedGate ->
+    IO (Either ReconcileError ())
+restoreCurrentUserWslProviderWall authority owner budget gate =
+    fmap (either (Left . wallFailure) id) $
+        withCurrentUserWall (fmap Right . restoreWslProviderWallAt authority owner budget gate)
+
+restoreWslProviderWallAt ::
+    ProviderStartProjectionAuthority ->
+    Text ->
+    ResourceBudget ->
+    PreparedGate ->
+    HostWallLocation ->
+    IO (Either ReconcileError ())
+restoreWslProviderWallAt ProviderStartProjectionAuthority owner budget gate location =
+    fmap (first wallFailure) $
+        case first HostWallUnsupported (wsl2SizingArgsForBudget budget) >>= wslProviderWallRequest owner of
+            Left failure -> pure (Left failure)
+            Right request -> do
+                observed <- observeGlobalWallEpoch ownershipRowForHost location request
+                let restore (WslGlobalWallLease epoch _) = restoreGlobalWallAtEpoch ownershipRowForHost location request epoch
+                case observed of
+                    Left failure -> pure (Left failure)
+                    Right Nothing -> pure (Right ())
+                    Right (Just epoch) -> restore (WslGlobalWallLease epoch (preparedGateFence gate))
+
+wallFailure :: HostWallError -> ReconcileError
+wallFailure reason = Failure (FailureDetail "settle WSL provider wall" (Text.pack (show reason)) DoNotRetry)
 
 {- | Locate the one wall this user has, or refuse.
 

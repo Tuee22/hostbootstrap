@@ -56,7 +56,10 @@ module HostBootstrap.Wsl2.GlobalWall.Host (
 
     -- * The recovery driver
     applyGlobalWall,
+    applyGlobalWallWithStatus,
+    observeGlobalWallEpoch,
     restoreGlobalWall,
+    restoreGlobalWallAtEpoch,
 
     -- * The durable record codec
     encodeWallRecord,
@@ -313,7 +316,17 @@ applyGlobalWall ::
     HostWallLocation ->
     CurrentUserWallRequest ->
     IO (Either HostWallError AppliedWslConfigFile)
-applyGlobalWall row location request =
+applyGlobalWall row location request = fmap (fmap fst) (applyGlobalWallWithStatus row location request)
+
+{- | Also report whether the exact active wall was already applied when the
+entry was taken. Both branches verify the resulting managed file.
+-}
+applyGlobalWallWithStatus ::
+    OwnershipRow ->
+    HostWallLocation ->
+    CurrentUserWallRequest ->
+    IO (Either HostWallError (AppliedWslConfigFile, Bool))
+applyGlobalWallWithStatus row location request =
     inWallEntry row location $ \entry -> do
         activeResult <- loadActiveRecord entry
         case activeResult of
@@ -327,24 +340,66 @@ applyGlobalWall row location request =
                         case prepared of
                             Left err -> pure (Left err)
                             Right (SomeWallReceipt claimed) ->
-                                fmap AppliedWslConfigFile <$> driveApply entry (entryTarget entry) claimed
+                                fmap (\record -> (AppliedWslConfigFile record, False)) <$> driveApply entry (entryTarget entry) claimed
             Right (Just active) ->
                 resumeReceipt request active $ \receipt ->
-                    fmap AppliedWslConfigFile <$> driveApply entry (entryTarget entry) receipt
+                    let alreadyExact = persistedWallPhase active == WallApplied
+                     in fmap (\record -> (AppliedWslConfigFile record, alreadyExact)) <$> driveApply entry (entryTarget entry) receipt
+
+{- | Read the durable epoch of this exact request, including an interrupted
+apply or restore. The subsequent restore must recheck it under its entry.
+-}
+observeGlobalWallEpoch ::
+    OwnershipRow ->
+    HostWallLocation ->
+    CurrentUserWallRequest ->
+    IO (Either HostWallError (Maybe Word64))
+observeGlobalWallEpoch row location request =
+    inWallEntry row location $ \entry -> do
+        loaded <- loadActiveRecord entry
+        case loaded of
+            Left err -> pure (Left err)
+            Right Nothing -> pure (Right Nothing)
+            Right (Just active) ->
+                resumeReceipt request active $ \receipt -> pure (Right (Just (wallReceiptFence receipt)))
 
 restoreGlobalWall ::
     OwnershipRow ->
     HostWallLocation ->
     CurrentUserWallRequest ->
     IO (Either HostWallError ())
-restoreGlobalWall row location request =
+restoreGlobalWall row location request = restoreWall row location request Nothing
+
+{- | Restore only the generation that the caller observed. A release and
+reacquisition between the two calls cannot transfer its lease.
+-}
+restoreGlobalWallAtEpoch ::
+    OwnershipRow ->
+    HostWallLocation ->
+    CurrentUserWallRequest ->
+    Word64 ->
+    IO (Either HostWallError ())
+restoreGlobalWallAtEpoch row location request epoch = restoreWall row location request (Just epoch)
+
+restoreWall ::
+    OwnershipRow ->
+    HostWallLocation ->
+    CurrentUserWallRequest ->
+    Maybe Word64 ->
+    IO (Either HostWallError ())
+restoreWall row location request expectedEpoch =
     inWallEntry row location $ \entry -> do
         activeResult <- loadActiveRecord entry
         case activeResult of
             Left err -> pure (Left err)
             Right Nothing -> pure (Left HostWallNoActiveRecord)
             Right (Just active) ->
-                resumeReceipt request active (driveRestore entry (entryTarget entry))
+                resumeReceipt request active $ \receipt ->
+                    case expectedEpoch of
+                        Just epoch
+                            | epoch /= wallReceiptFence receipt ->
+                                pure (Left (HostWallConflict (StaleWallFence epoch (wallReceiptFence receipt))))
+                        _ -> driveRestore entry (entryTarget entry) receipt
 
 {- | Clause 1, once: run the whole transaction inside the wall store's own
 exclusive entry.

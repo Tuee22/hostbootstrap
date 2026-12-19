@@ -1,22 +1,23 @@
 # Phase 15 — Host providers and the self-reference lift
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 8 (ensure reconcilers), Phase 12 (step algebra and plan-owned resource
 projections), Phase 13 (authenticated handoff and the frame-child entry), Phase 14 (the four ownership
 clauses and host-local reservations)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/` on the gate host that runs it (§ C;
-cross-family confirmation belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md)),
+cross-family confirmation belongs to the three acceptance phases (§ II), each on its own machine: the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), the
+[NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md), and the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md)),
 and
 `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all
 --test-show-details=direct` from `core/` on native Linux/x86_64 with KVM and
-Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
-subject is present,
+Incus (the linux/cuda gate hardware, § II) — the suite is built by the ordinary gate on every host
+and decides at runtime whether its subject is present,
 and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` to
 qualify the carried provider frame identity assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s, and `provider-live: PASS`) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b
 **Evidence covers**: `quality/scopes/15.yaml` `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -1818,8 +1819,9 @@ POSIX absoluteness check matches them.
 Dated evidence: on 2026-08-17, Windows 11 Home 10.0.26200 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0
 passed `cabal test all --ghc-options=-Werror` from `core/` host-native at 1,877/1,877 in 211.76 seconds,
 including every case in the three suites above. Confirming the same gate on the remaining gate host
-families belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md) (§ JJ), not to this sprint.
+families belongs to the three acceptance phases (§ II, § JJ), each on its own machine: the
+[Apple Silicon](phase-26-apple-silicon-substrate.md), [NVIDIA GPU](phase-27-nvidia-gpu-substrate.md), and
+[Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) acceptance phases, not to this sprint.
 
 #### Remaining Work
 
@@ -7345,22 +7347,179 @@ The same fully qualified case also passed through the assembled core test compon
 On 2026-12-15, the unfiltered core gate run in the dedicated x86_64 Ubuntu 24.04.5 CPU guest passed all 6,123 core cases in
 5985.90 seconds, with the live provider confirmation on.
 
-On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3. Beside the 6,123 core cases the command ran the live provider suite, which printed `provider-live: PASS` after its Incus lifecycle, share, alias, restart and delete steps and its mutation-free Direct refusal. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 29.6 owns the repair of the suite's open-file appetite. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 83b79eb33a2c4d4fcc9c2c719180aa30ab3813a5912c21ed9d4b1225439725d8. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
+On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3. Beside the 6,123 core cases the command ran the live provider suite, which printed `provider-live: PASS` after its Incus lifecycle, share, alias, restart and delete steps and its mutation-free Direct refusal. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 25.31 of the [documentation reconciliation phase](phase-25-documentation-reconciliation.md) owns the repair of the suite's open-file appetite. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 83b79eb33a2c4d4fcc9c2c719180aa30ab3813a5912c21ed9d4b1225439725d8. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
 
 #### Remaining Work
 
 None.
+
+### Sprint 15.71: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds (109 minutes of wall time with the build) in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0, kubectl 1.36.1, Helm 4.3.1) with the soft open-file limit at 1,048,576 and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host` set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). From `quality/provider-frame/` on the desktop, `cabal test --offline provider-frame-controls --test-show-details=direct` passed (1 case in 18.50 seconds). The live provider suite `hostbootstrap-provider-live-linux-cpu` of the same workspace reported PASS with the confirmation variable set. No source covered by this phase was edited during these runs; the Phase 15 covers digest measured 8aa90328f75f2152f76410e06843ab6b8d61d9db8802eca742c7d2ad1421c755 after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
+### Sprint 15.72: Apply the WSL wall inside prepared provider provisioning [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
+`core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Substrate.Provider.Backend`, `HostBootstrap.Substrate.Provider.Reconcile`,
+`HostBootstrap.Substrate.Provider.GuestVm` (3; cap 3)
+**Sprint budget**: one WSL provisioning boundary; at most 250 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/resource_budgeting.md`
+
+#### Objective
+
+The WSL backend applies the wall using the exact provision's preparation, inside the native provider
+transaction. The portable wall adapter observes the protected file and settles its own epoch. The worked
+demo owns the lifecycle adoption and the Windows acceptance owns the physical shutdown and WSL startup run.
+
+#### Deliverables
+
+- The prepared provision retains its gate, step execution and selected provider resource for the owning backend.
+- The WSL transaction verifies its native provider standing and retains the exact origin before entering the wall.
+- The typed wall acquisition uses the declared native budget and the provider origin. A required WSL shutdown
+  follows the observed apply and precedes any launch that reads that file.
+- The provider records the confirmed reload for the observed wall epoch only after shutdown and a stopped
+  distribution observation. A retry finishes an apply whose reload was interrupted.
+
+#### Validation
+
+The native x86_64 Ubuntu 24.04.5 candidate built with GHC 9.12.4 and Cabal 3.16.1.0. The first focused
+selection on 2026-12-19 passed five of six cases. The wall admission correctly refused the different budget,
+but classified the immutable mismatch as retryable. The corrected result is `DoNotRetry`. Its exact case
+passed on rerun in 1.10 seconds, including the successful refusal of a matching WSL plan on the unsupported
+Linux platform before its owner namespace existed. The three existing native registration fixture cases,
+portable wall settlement, and sealed export inventory passed on the first selection. Fourmolu, HLint and the
+standalone documentation gate passed. The source sprint qualifies the prepared interface with portable tests.
+The full provider gate follows the retained provider adapter work below.
+
+#### Remaining Work
+
+None.
+
+
+### Sprint 15.73: Re-enter retained WSL provider ownership for reverse work [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`,
+`core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Substrate.Provider.Backend`, `HostBootstrap.Substrate.Provider.GuestVm`,
+`HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
+**Sprint budget**: one retained WSL provider transaction; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+Re-enter the exact native WSL registration for a prepared reverse operation. Give the recursive command a
+single native ownership boundary for reachability and for stop or deletion with wall restoration.
+
+#### Deliverables
+
+- Refuse a different owner or replaced native registration before doing work.
+- Hold the provider's existing entry across a wall restore and native shutdown. A delete proves absence of the
+  exact registration and keeps recovery possible if wall restoration has not finished.
+- The checked wall epoch is recovered from the exact durable wall receipt and consumed to restore the origin.
+- Reachability can apply an admitted wall before booting the same native registration.
+
+#### Validation
+
+On 2026-12-19 `cabal test --offline hostbootstrap-core-test --test-show-details=direct` passed five selected
+cases in 3.20 seconds on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0. The retained
+provider case refused a different plan, operation or zero generation before touching its namespace, and the
+matching WSL operation exercised the Linux platform refusal. The portable wall case used a real temporary
+file and protected store. Recovery refused another provider while preserving the managed bytes, restored
+through the wall epoch with a different journal fence, observed the active receipt cleared, and passed a
+second idempotent restore. The sealed export and private wall-kernel import cases also passed. Fourmolu,
+HLint and the standalone documentation gate passed. The actual Windows registration, utility shutdown and
+runtime restore are the Windows acceptance phase's live observation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 15.74: Qualify the prepared and retained provider interfaces [Active]
+
+**Status**: Active
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+Refresh the complete provider gate after the WSL adapter changes. This baseline gate exercises the reusable
+provider transaction on the supported Linux host. The live Windows wall remains owned by its acceptance phase.
+
+#### Deliverables
+
+A fresh gate receipt for the final covered source, including the real Incus route and isolated frame control.
+
+#### Validation
+
+Run the phase's entire declared gate with `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host` on an accessible
+Linux x86_64 KVM host, and record the controls and covers digest.
+
+On 2026-12-19 the isolated `provider-frame-controls` case passed in 14.53 seconds from the byte-matched
+native candidate and detected the compiled foreign-provider-frame mutation. The standalone documentation
+check passed with all 21 completed deferred digests matching. The candidate measured Phase 15 digest
+`52a433328fbea9493644548c14af72bbfb911ae0a38d6e92895d073c62252745`. The dedicated Linux CPU guest has
+the matching authored inputs, nested KVM accessible to the invoking user, GHC 9.12.4 and Cabal 3.16.1.0.
+
+The guest completed the warning-clean `cabal build --offline all`. After the sprint closure updates,
+the desktop and guest matched all 1,592 authored inputs at SHA-256
+`b22d0ba43b85af72b1acd71e0ae6a4d4e7865e95e3a36652c21f7243a6cfc9a8` and Phase 15 covers digest
+`35a7926043e40fcf93cf30c218630eb65678548ac8f6fa248232570cd76cfed5`. At 21:11:53 UTC on 2026-12-19
+the guest started the declared unfiltered core gate with the live Incus confirmation selected and the
+invoking shell's soft open-file limit at 1,048,576.
+
+#### Remaining Work
+
+Collect the unfiltered suite and the real Incus and Direct fixture results on the matching guest candidate.
 
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-18 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s, and the live provider suite passed) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers 8aa90328f75f2152f76410e06843ab6b8d61d9db8802eca742c7d2ad1421c755
+**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s, and `provider-live: PASS`) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b
 **Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6077 of 6077 cases in 4,687 s, and `provider-live: PASS`) ; pass ; covers 88ca88468a8e5964c7f22c110ac5472f5926b5e965de8e1485a5fee9f6fd4c65
 
 ## Remaining Work
 
-None.
+- Sprint 15.74 owes the complete provider gate on the covered source.
 
 ## Documentation Requirements
 

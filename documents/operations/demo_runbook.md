@@ -146,6 +146,12 @@ A failed `project up` handles its own failure in this order:
    work the unwind left unsettled.
 4. Start a fresh `project up`.
 
+On the Linux CPU Incus lane, when `project up` refuses the retained VM's owner claim after a completed
+`project down`, verify the VM's exact identity and ownership before restoring its original claim. After
+restoring the claim, run `project destroy` first. In this state, `project down` can leave a durable reverse
+intent when it cannot enter the stopped guest or finds a cluster that was already released. That intent
+prevents the subsequent `project destroy` from starting.
+
 The unwind's authority and records are defined in
 [composition methodology](../architecture/composition_methodology.md) and
 [lifecycle state model](../architecture/lifecycle_state_model.md).
@@ -555,7 +561,7 @@ poetry run hostbootstrap run --project-root demo test init
 poetry run hostbootstrap run --project-root demo test run --gate apple-silicon all
 ```
 
-For a combined worked-demo and Apple visit, begin the whole visit pristine and use the Production-to-Harness
+For a combined worked-demo and Apple run, begin the whole run pristine and use the Production-to-Harness
 sequence above. After Production destroy and its terminal audit, preserve the installed binary and identities,
 terminal ownership records, and Production `.data`; remove only the verified generated Production sibling
 config before test init. The same complete Apple matrix supplies the worked-demo phase's universal floor and
@@ -581,7 +587,7 @@ After success, verify both run leases encode `closed`; no project mode, generate
 remains; `.build/hostbootstrap-demo.dhall` is gone while `.build/hostbootstrap-demo.test.dhall` remains;
 `.test_data` exists and is empty; no accelerator daemon is live; and `limactl list` reports no demo instance.
 The shared Docker context and any pre-existing Colima `default` profile are ambient state and must remain
-unchanged. In a combined visit, compare the full retained Production `.data` tree with its post-Production
+unchanged. In a combined run, compare the full retained Production `.data` tree with its post-Production
 audit fingerprint as well.
 
 After the worked-demo phase validates, complete the Apple phase's focused native direct-Colima leg from `core/`:
@@ -629,12 +635,10 @@ ambient state and must remain untouched, so the audit is "no container of this r
 container".
 
 Before leaving the machine, also record the complete host static gate on it. A Linux/NVIDIA host is an
-x86_64 Linux gate host, and the coverage matrix visits a hardware set once, so that cell is collected on
-this visit rather than by convening the machine again. The dated host, versions, run IDs, duration, image
-digests, and audit belong in
-[NVIDIA GPU substrate acceptance](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md); the gate-host
-row belongs in
-[host-portability acceptance](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md).
+x86_64 Linux gate host, and the NVIDIA phase runs the host static gate on the gate hosts its own machine
+produces, so the x86_64 Linux gate-host run is recorded on this machine rather than by convening a second
+one. The dated host, versions, run IDs, duration, image digests, audit, and the gate-host row belong in
+[NVIDIA GPU substrate acceptance](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md).
 
 ### Windows pristine acceptance
 
@@ -694,7 +698,7 @@ IDs and digests is recorded in the phase file and summarized in
 | Apple Silicon pristine acceptance and the direct-Colima leg | [Apple Silicon substrate](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) |
 | Linux/NVIDIA pristine acceptance | [NVIDIA GPU substrate](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md) |
 | Windows pristine acceptance | [Windows and WSL2 substrate](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md) |
-| Host static gate on each gate host | [host-portability acceptance](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md) |
+| Host static gate on each gate host | the acceptance phase of the machine that produces it: [Apple Silicon substrate](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) for macOS and arm64 Linux, [NVIDIA GPU substrate](../../DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md) for x86_64 Linux, and [Windows and WSL2 substrate](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md) for Windows |
 
 ## Related
 

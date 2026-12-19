@@ -10,7 +10,7 @@
 
 ## How to read this plan
 
-The plan is a **build recipe**. Phases 0 through 29 construct `hostbootstrap` from nothing, and the numbers
+The plan is a **build recipe**. Phases 0 through 28 construct `hostbootstrap` from nothing, and the numbers
 *are* the order: at phase *n* only the artifacts of phases ≤ *n* exist. Nothing later contradicts or reverses
 anything earlier, so following the numbers in order and validating each phase as you go is the supported way
 to develop the project.
@@ -24,9 +24,15 @@ Linux/container environment. A selected Metal, NVIDIA, or Windows CUDA context a
 capabilities and placement beyond that floor. Phases 0–25 close on a `linux-cpu` substrate gate or a
 pure-static gate, as each phase's own `**Gate**` says. Phases 26–28 are **acceptance phases** for
 Apple/Metal, NVIDIA-accelerated, and Windows/WSL2/CUDA contexts: each confirms the universal floor through
-its provider and the behavior unique to that context. Phase 29 is the **host-portability acceptance**: the
-host static gate passing natively on Windows, macOS, x86_64 Linux, and arm64 Linux gate hosts. Nothing
-depends on an acceptance phase (§ II).
+its provider and the behavior unique to that context, and runs the host static gate on the gate hosts its own
+machine produces — macOS and arm64 Linux for the Apple Silicon Mac, x86_64 Linux for the NVIDIA machine,
+Windows for the Windows machine. Nothing depends on an acceptance phase (§ II).
+
+**A phase's gate needs one machine.** A gate requires at most one gate hardware set — `macos/arm` (an Apple
+Silicon Mac), `linux/cuda` (an x86_64 Linux machine with an NVIDIA GPU), or `windows/cuda` (an x86_64 Windows
+machine with an NVIDIA GPU) — so no phase is interrupted by a change of hardware (§ A, § II). Work that
+needs another machine is a sprint of that machine's acceptance phase, not a condition the phase waits on
+(§ C). The portability claim is the three acceptance gates holding against the same covered source.
 
 [development_plan_standards.md](development_plan_standards.md) § A states the doctrine and § II the substrate
 rule. [rationale.md](rationale.md) explains why the architecture has the shape these phases build, including
@@ -54,21 +60,20 @@ its row here.
 | 12 | [Step algebra and the project plan](phase-12-step-algebra-and-project-plan.md) | Done | linux-cpu | — |
 | 13 | [Authenticated handoff and child admission](phase-13-authenticated-handoff-and-child-admission.md) | Done | linux-cpu | — |
 | 14 | [Ownership clauses and reservations](phase-14-ownership-clauses-and-reservations.md) | Done | linux-cpu | — |
-| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Done | linux-cpu | — |
-| 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Done | linux-cpu | — |
+| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Active | linux-cpu | Sprint 15.74; 1 Active |
+| 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Active | linux-cpu | Sprint 16.126; 1 Active |
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
 | 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
 | 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
 | 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
 | 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
-| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.14; 1 Active |
-| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.74; 4 Active, 5 Planned |
-| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 1 Planned |
-| 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active, 1 Planned |
-| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active, 1 Planned |
-| 28 | [Windows and WSL2 substrate](phase-28-windows-and-wsl2-substrate.md) | Active | **windows** | Sprint 28.5; 1 Active, 3 Planned |
-| 29 | [Host-portability acceptance](phase-29-host-portability-acceptance.md) | Active | — | Sprint 29.6; 1 Active, 1 Planned |
+| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Done | linux-cpu | — |
+| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.93; 1 Active, 2 Planned |
+| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 2 Planned |
+| 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active, 3 Planned |
+| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active, 2 Planned |
+| 28 | [Windows and WSL2 substrate](phase-28-windows-and-wsl2-substrate.md) | Active | **windows** | Sprint 28.5; 1 Active, 7 Planned |
 
 ## The current frontier
 
@@ -79,10 +84,14 @@ applicable static source selection. Earlier phases use their own bounded control
 harness exists. Changing a progress field alone does not reopen governance.
 A `Done` phase whose covered source a later sprint edits expires its evidence (§ C) and owes its gate again,
 so a phase 17 sprint that edits provider code reopens phase 15 and names the phase 15 sprint that re-runs it.
-Each Active baseline phase owes code changes and behavioural tests that its own contracts name. Its
-`## Remaining Work` lists the owing sprints; each owing sprint's `#### Remaining Work` names the change and
-the case that proves it, and its `#### Validation` names the cases that close it. Work resumes at the lowest
-Active phase and proceeds in numerical order. Inside a phase, the Active sprints come before the Planned ones.
+Each Active baseline phase owes either code changes and behavioural tests that its own contracts name or, when only
+its recorded evidence expired (§ C), one run of its declared gate. Its `## Remaining Work` lists the owing sprints;
+each owing sprint's `#### Remaining Work` names the change or the run and the case or gate that proves it, and its
+`#### Validation` names what closes it. Work resumes at the lowest Active phase and proceeds in numerical order. A
+phase whose `**Gate**` names a gate hardware the session lacks is worked up to its gate, the gate run is left to a
+session on that machine, and the next Active phase is taken. Inside a phase, the Active sprints come before the
+Planned ones, except that a sprint whose own `#### Remaining Work` names sprints that must land first is worked after
+them.
 
 The Python floor validates with its own fixtures. Core gates test core sources and owned fixtures.
 The base publisher uses those inputs and its own compatibility consumer. The worked demo owns
@@ -91,22 +100,27 @@ consumer adoption and runs the complete-checkout host static gate. The
 transitive gate input. The table names the lowest open phase.
 
 A covered-source edit can re-owe an earlier run. The [Incus gate](phase-15-host-providers-and-the-lift.md)
-remains a proof of the provider on its declared Linux/x86_64 KVM host, and the
-[ARM64 publication](phase-23-base-image-and-warm-store.md) remains a proof of the native rolling image
-and the publisher's fixture. Each runs with its own prefix.
+remains a proof of the provider on its declared Linux/x86_64 KVM host. The amd64 publication of the
+[base image and warm store phase](phase-23-base-image-and-warm-store.md) remains a proof of the native rolling
+image and the publisher's fixture on an x86_64 machine, and the arm64 rolling tag is published on the Apple
+Silicon machine by the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md). Each runs with
+its own prefix.
 
 Phases 26 and 28 each owe the live accelerator-daemon kill-and-restart that the worked demo hands to
-hardware it cannot reach, at the next visit to an Apple Silicon host and to a native Windows host
-respectively. Phase 28 also owes Sprint 28.7, which routes the demo's WSL2 `copy-source` through the exact
-provider-share route alone. The governance phase's documentation-validator and digest changes expire
-the covered-source evidence of phases 27 and 29; Sprints 27.11 and 29.6 own their complete acceptance
-runs. Each phase's dated `**Gate evidence**` rows retain the source digest they covered and establish
-only those runs.
+hardware it cannot reach, on the Apple Silicon machine and on the native Windows machine respectively. Phase 28
+also owes Sprint 28.7, which routes the demo's WSL2 `copy-source` through the exact provider-share route alone,
+and Sprints 28.11 to 28.13, the Windows-only code the worked demo cannot build or run on its own machine.
+Sprints 26.10, 27.13, and 28.10 are the three machines' host static gate runs, and Sprint 26.11 is the native
+arm64 base publication. Sprints 28.7, 28.8, and 28.11 to 28.13 edit covered source, so recording the Apple Silicon
+and NVIDIA runs after they land spares a re-run (§ JJ); a run recorded earlier stands for the tree it measured and is
+re-owed by the later edit. The governance phase's documentation-validator and digest changes expire the
+covered-source evidence of phase 27; Sprint 27.11 owns its complete acceptance run. Each phase's dated
+`**Gate evidence**` rows retain the source digest they covered and establish only those runs.
 
-**The acceptance phases close last.** Phases 26 to 29 cover the host-portable tree, so a source change in a
+**The acceptance phases close last.** Phases 26 to 28 cover the host-portable tree, so a source change in a
 lower phase expires their evidence: a `Done` acceptance phase whose digest stops matching is `Active` (§ C)
-and owes its run again at the next visit to the hardware or gate hosts it declares. Running them before the
-baseline phases settle records evidence the next sprint expires.
+and owes its run again on the machine it declares. Running them before the baseline phases settle records
+evidence the next sprint expires.
 
 The governance phase owns the complete documentation rules and their independent fixtures. The last
 baseline phase audits implementation conformance, including the foundation's own Haskell, governance
@@ -121,8 +135,8 @@ deletion.
 ## Validation policy
 
 `Done` requires the phase's own declared gate to pass, aligned governed documentation, and no remaining work
-in its scope. A phase closes on **its own** gate; it never carries a closure obligation that needs a
-substrate or accelerator it does not declare (§ C).
+in its scope. A phase closes on **its own** gate, on one machine; it never carries a closure obligation that
+needs a substrate or accelerator it does not declare, or a second gate hardware set (§ C, § II).
 
 Governance closes on its standalone documentation suite and controls. A product phase names its
 required static selections, mutation controls and host or substrate observations (§ II). The **host static gate** —

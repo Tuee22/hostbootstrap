@@ -143,44 +143,58 @@ recoveredClusterNodeReleaseCase = do
         withClusterPlanFixtureM $ \plan prepared -> do
             backend <- requireBackend cfg prepared
             declare root prepared
-            created <- runClusterReconcileCall backend prepared
-            clusterReconcileResultView created
-                @?= ClusterResultCreated
-                    (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
-            records <- resourceRecords plan
-            predecessor <- case [bytes | (_, bytes) <- records, "core:deploy-kind" `ByteString.isInfixOf` bytes] of
-                [bytes] -> pure bytes
-                _ -> assertFailure "exactly one retained Kind resource is required"
-            let snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
-                gate =
-                    TestPreparedGate.mintRoutedPreparedGate
-                        (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)))
-                        (TestPreparedGate.GateOperationKey "core:deploy-kind")
-                        (TestPreparedGate.GateSession "recovered-kind-session")
-                        (TestPreparedGate.GateSupersessionGeneration 5)
-                        (TestPreparedGate.GateFence 1)
-                        (TestPreparedGate.GateAttempt 1)
-                        (TestPreparedGate.GateJournalVersion 1)
-                release = runRecoveredKindDelete cfg (ProjectPlan.projectPlanProjectName plan) (ProjectPlan.projectPlanProfileName plan) snapshot "provider" gate
-            retained <- FakeCluster.readNodes root
-            protectedBefore <- recordsUnder (preparedClusterStateDirectory prepared)
-            let foreignName = preparedClusterName prepared <> "-foreign"
-                unexpected = (foreignName, FakeCluster.ClusterNode (FakeCluster.fixtureNodeIdentity foreignName) True [])
-                refuseWithoutMutation bytes = do
-                    result <- release bytes
-                    assertBool "foreign recovery evidence was accepted" (either (const True) (const False) result)
-                    recordsUnder (preparedClusterStateDirectory prepared) >>= (@?= protectedBefore)
-                    FakeCluster.recordedClusterMutations root >>= (@?= ["create"])
-            refuseWithoutMutation (replaceFrame 3 "foreign-frame" predecessor)
-            FakeCluster.writeNodes root (unexpected : retained)
-            refuseWithoutMutation predecessor
-            FakeCluster.readNodes root >>= (@?= (unexpected : retained))
-            FakeCluster.writeNodes root retained
-            release predecessor >>= (@?= Right ())
-            release predecessor >>= (@?= Right ())
-            FakeCluster.readNodes root >>= (@?= [])
-            FakeCluster.recordedClusterMutations root >>= (@?= ("create" : map (("delete-node " <>) . fst) retained))
-            pure (Right ())
+            withAppliedFixtureCordon backend prepared $ \applied -> do
+                let target = Text.pack (preparedClusterName prepared <> "-control-plane")
+                intent <- either (assertFailure . show) pure (mkExposureIntent "web" target 30080)
+                exposure <- either (assertFailure . show) pure (withPreparedClusterExposure applied immutableTestImage [intent] id)
+                _ <- either (assertFailure . show) pure =<< runClusterExposureCall backend exposure
+                records <- resourceRecords plan
+                predecessor <- case [bytes | (_, bytes) <- records, "core:deploy-kind" `ByteString.isInfixOf` bytes] of
+                    [bytes] -> pure bytes
+                    _ -> assertFailure "exactly one retained Kind resource is required"
+                let snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
+                    gate =
+                        TestPreparedGate.mintRoutedPreparedGate
+                            (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)))
+                            (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                            (TestPreparedGate.GateSession "recovered-kind-session")
+                            (TestPreparedGate.GateSupersessionGeneration 5)
+                            (TestPreparedGate.GateFence 1)
+                            (TestPreparedGate.GateAttempt 1)
+                            (TestPreparedGate.GateJournalVersion 1)
+                    release = runRecoveredKindDelete cfg (ProjectPlan.projectPlanProjectName plan) (ProjectPlan.projectPlanProfileName plan) snapshot "provider" gate
+                    state = preparedClusterStateDirectory prepared
+                    forwardMutations = ["create", "update", "relay-create"]
+                retained <- FakeCluster.readNodes root
+                retainedRelays <- FakeCluster.readRelays root
+                length retainedRelays @?= 1
+                protectedBefore <- recordSnapshotsUnder state
+                let foreignName = preparedClusterName prepared <> "-foreign"
+                    unexpected = (foreignName, FakeCluster.ClusterNode (FakeCluster.fixtureNodeIdentity foreignName) True [])
+                    refuseWithoutMutation bytes = do
+                        result <- release bytes
+                        assertBool "foreign recovery evidence was accepted" (either (const True) (const False) result)
+                        recordSnapshotsUnder state >>= (@?= protectedBefore)
+                        FakeCluster.readRelays root >>= (@?= retainedRelays)
+                        FakeCluster.recordedClusterMutations root >>= (@?= forwardMutations)
+                refuseWithoutMutation (replaceFrame 3 "foreign-frame" predecessor)
+                FakeCluster.writeNodes root (unexpected : retained)
+                refuseWithoutMutation predecessor
+                FakeCluster.readNodes root >>= (@?= (unexpected : retained))
+                let replaced = [(name, node{FakeCluster.nodeIdentity = FakeCluster.replacementIdentity}) | (name, node) <- retained]
+                FakeCluster.writeNodes root replaced
+                refuseWithoutMutation predecessor
+                FakeCluster.readNodes root >>= (@?= replaced)
+                FakeCluster.armEmptyClusterNodeListing root
+                refuseWithoutMutation predecessor
+                FakeCluster.readNodes root >>= (@?= replaced)
+                FakeCluster.writeNodes root retained
+                release predecessor >>= (@?= Right ())
+                release predecessor >>= (@?= Right ())
+                FakeCluster.readNodes root >>= (@?= [])
+                FakeCluster.readRelays root >>= (@?= [])
+                FakeCluster.recordedClusterMutations root >>= (@?= (forwardMutations <> ["relay-delete"] <> map (("delete-node " <>) . fst) retained))
+                pure (Right ())
     outcome @?= Right ()
 
 {- | With @elsewhere@ the declaration names the state directory as another frame
@@ -1052,8 +1066,16 @@ sourceCases =
             forM_ ["clusterReleaseStanding", "releaseClusterNodes", "withBoundNodeClaim", "removeOwnedCluster"] $ \name ->
                 assertBool ("release lost " <> name) (name `elem` release)
             nodes <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseClusterNodes" source)
-            forM_ ["observeOwnedNode", "readRecordUnder", "nodeReleaseStanding", "bindOneNodeForClaim"] $ \name ->
+            forM_ ["observeNodeForRelease", "bindOneNodeForClaim"] $ \name ->
                 assertBool ("release node entry lost " <> name) (name `elem` nodes)
+            recovered <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "verifyRecoveredOwnedCluster" source)
+            SourceGuard.countHaskellTokenSequence
+                (SourceGuard.haskellTokens "observeNodeForRelease (ownedClusterClaim owned) cfg session nodeKey node")
+                (unwords recovered)
+                @?= 1
+            observation <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "observeNodeForRelease" source)
+            forM_ ["observeOwnedNode cfg node", "readRecordUnder (clusterTape session) nodeKey", "nodeReleaseStanding claim record origin"] $ \sequenceText ->
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords observation) @?= 1
             removal <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "removeOwnedCluster" source)
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "reobserveReportedIdentity witness origin")

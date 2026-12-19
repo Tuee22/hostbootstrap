@@ -3,14 +3,21 @@
 **Status**: Active
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: nvidia
-**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all`
+**Gate**: one composite gate, every part of it run on the one machine this phase declares — an x86_64 Linux machine
+with an NVIDIA GPU (`linux/cuda`) — so nothing in it needs a second machine. The live matrix is the repository
+Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all`
 reporting every required case passed on a native Linux host with an NVIDIA GPU, followed by the terminal ownership audit
 Require the independently observed native Ubuntu/NVIDIA browser/variant/backend roster and final cleanup.
+On the x86_64 Linux gate host that same machine is, `cabal build all` from `core/`, plus all four commands of the
+[host static gate (§ JJ)](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness), pass
+host-native, each recorded with its own dated evidence.
+Also run the standalone documentation and structural tools natively on x86_64 Ubuntu against the final source and policy identity.
 **Gate kind**: deferred
-**Evidence covers**: `quality/scopes/27.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/27.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `tests` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml` `demo/README.md` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/documents` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md`
 
 > **Purpose**: Add the GPU realizations — the accelerator-capable cluster driver and the CUDA worker — and
-> confirm the whole build on that substrate.
+> confirm the whole build on that substrate and on its x86_64 Linux gate host, the two cells of § JJ's coverage
+> matrix that the one NVIDIA machine fills.
 
 ## Phase Objective
 
@@ -18,6 +25,15 @@ This is an **acceptance phase** (§ II). Nothing depends on it, so a machine wit
 worked-demo phase. It carries exactly one substrate beyond the baseline, and it is a genuinely different host
 from the baseline lane: substrate classification reads `/proc/driver/nvidia/version` and `/dev/nvidiactl`, so a
 host with no NVIDIA markers classifies as `linux-cpu` and cannot stand in for this lane.
+
+It declares one gate hardware set (§ II), `linux/cuda`: an x86_64 Linux machine with an NVIDIA GPU, and that one
+machine closes the phase. The phase owns two of the five cells of § JJ's coverage matrix — Linux / NVIDIA and
+`linux-cpu` on x86_64 — and records the x86_64 Linux gate-host run on that machine. Its gate is therefore one
+composite run on that machine: the live matrix with its terminal audits, `cabal build all` from `core/` and the host
+static gate natively on the x86_64 Linux gate host the machine is, and the standalone documentation and structural
+tools natively on x86_64 Ubuntu. The arm64 Linux and macOS gate hosts are produced by the machine of the
+[Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), and the Windows gate host by the machine of the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), so none of them is needed here.
 
 ## What this phase confirms
 
@@ -27,28 +43,43 @@ host with no NVIDIA markers classifies as `linux-cpu` and cannot stand in for th
 - in-cluster accelerator placement: the daemon pod dials the web pod's private accelerator listener through the
   `<release>-accelerator` ClusterIP Service, which is the placement the Apple lane does not use;
 - the direct-host provider path, where the cluster runs without an intervening VM;
-- the single metal-to-container descent, where the cluster lives in a frame the metal host cannot see directly.
+- the Direct chain's managed registry record during the Harness destroy and recreation sequence;
+- the single metal-to-container descent, where the cluster lives in a frame the metal host cannot see directly;
+- `cabal build all` from `core/` and the complete host static gate — all four commands of § JJ — pass host-native on
+  the **x86_64 Linux** gate host this machine is, and any difference from another family's total is one the suites
+  *declare*: a case that does not run on this family carries an explicit platform condition naming the frame it
+  needs, never an undeclared difference in totals;
+- the § JJ absence guards are non-vacuous on that family, so a host-shaped idiom reintroduced there fails the gate
+  there;
+- the standalone documentation and structural tools build and run as ordinary native processes on x86_64 Ubuntu
+  against the final source and policy identity.
 
-## What one Linux/NVIDIA visit records
+## What the NVIDIA machine records
 
-This phase declares exactly one substrate beyond the baseline (§ II), and its gate is the live matrix on a
-native Linux host with an NVIDIA GPU. That machine is also, unavoidably, an x86_64 Linux gate host, so a
-visit to it records two cells (§ JJ):
+This phase declares exactly one substrate beyond the baseline and one gate hardware set (§ II): `linux/cuda`, an
+x86_64 Linux machine with an NVIDIA GPU. That machine carries the nvidia substrate and is itself an x86_64 Linux gate
+host, so it fills two of the five cells of § JJ's coverage matrix, and each cell still carries its own dated run, its
+own totals, and its own covers digest:
 
-| Cell | Owned by |
+| Cell | What it establishes |
 |---|---|
-| NVIDIA substrate acceptance | this phase |
-| x86_64 Linux gate host, host static gate | [phase 29](phase-29-host-portability-acceptance.md) |
+| Linux / NVIDIA | the nvidia substrate acceptance: the live matrix and the accelerator behavior above |
+| `linux-cpu` on x86_64 | the host static gate passing on an x86_64 Linux gate host; no substrate claim |
 
-The second row is not this phase's closure condition and never becomes one (§ C). It is recorded on the
-same visit because the alternative is convening the machine twice for evidence one sitting can produce.
+The second cell is filled by a gate-host run, not by a substrate acceptance (§ JJ), and this phase records that one
+run: the x86_64 Linux gate-host run. It is `cabal build all` from `core/` and all four commands of the host static
+gate natively on the machine's own x86_64 Ubuntu, plus the standalone documentation and structural tools natively on
+x86_64 Ubuntu, with dated evidence naming the family, the architecture, and the machine. Every part of the gate runs
+on that one machine, so closing this phase never needs another.
 
-What this phase does **not** confirm is that the host static gate passes on a Linux outer host. That is a
-§ JJ obligation every phase holds over its own suites, and Linux is an outer host realization there rather
-than a declared substrate. This phase's gate is the live `10/10` demo run and the accelerator behavior
-above.
+A gate-host run is evidence for the gate host that ran it and for no other (§ II, § JJ). The x86_64 run therefore says
+nothing about an arm64 Linux, a macOS, or a Windows gate host — § N builds every binary host-native, so an x86_64 and
+an arm64 Linux gate host compile genuinely different code from one source tree — and those runs belong to the
+acceptance phase of the machine that produces them. It establishes no substrate either: a static suite on a Linux
+gate host does not establish live provider, container, cluster, or accelerator acceptance (§ II). The substrate half
+of this phase's gate remains the live `10/10` demo run and the accelerator behavior above.
 
-Nor does it run Production `project down` or `project destroy`. Its matrix is Harness-scoped: each
+Nor does this phase run Production `project down` or `project destroy`. Its matrix is Harness-scoped: each
 `durable-readback` case crosses the Direct reverse route through a same-run destroy and recreation, but no
 Production reverse verb runs on this lane. The Direct provider's structured `Unsupported` answer to physical
 stop and delete is a host-static contract, proved by `ProviderSpec` ("Direct stop/delete and Direct guest alias
@@ -234,10 +265,8 @@ Record the dated live acceptance matrix on a native Linux host with an NVIDIA GP
   ownership records, generated config, preserved durable parent, and absence of the run's containers.
 - Record a passing gate-evidence row with the declared source paths' digest only after the live matrix
   and audit pass.
-- Before leaving the machine, also record the complete host static gate on it for
-  [phase 29](phase-29-host-portability-acceptance.md)'s x86_64 Linux cell (§ JJ). It is not a closure
-  condition of this phase and does not become one; it is collected here because this visit is the one that
-  can produce it.
+- Before leaving the machine, also record the complete host static gate on it as this phase's x86_64 Linux
+  gate-host run (§ JJ), which is collected here because this machine is the one that can produce it.
 
 #### Validation
 
@@ -344,9 +373,6 @@ this host was left untouched, so the container finding is "no container of this 
 of an empty daemon. The terminal source measurement matched the in-run tree across all 208 covered files
 at digest `dbd7ee8515737e4c8391a9337a1815eb7db8de2d6dc28a4893e0b099b669b83e`.
 
-Per § JJ this visit also recorded the x86_64 Linux gate-host cell for
-[phase 29](phase-29-host-portability-acceptance.md), so the machine is not owed a second visit.
-
 #### Remaining Work
 
 None.
@@ -363,7 +389,7 @@ None.
 This phase's evidence covers the host-portable tree, so ordinary source change expires its claim —
 which § G names as the expected state for an acceptance phase between runs rather than as an unclosed
 phase. The claim is re-established by running the gate on an NVIDIA Linux host, not by re-recording a digest
-over a tree nothing re-tested. That visit also carries the x86_64 Linux gate host.
+over a tree nothing re-tested. That machine also carries the x86_64 Linux gate host.
 
 #### Deliverables
 
@@ -371,7 +397,8 @@ over a tree nothing re-tested. That visit also carries the x86_64 Linux gate hos
 - A gate-evidence row records the date, the gate host, the command as run, and the result.
 - The row names which program ran where two share a name, and prefers an invocation against the tree over a separately installed one.
 - The covers digest is re-measured over this phase's own paths and recorded.
-- Every cell this hardware can produce is recorded in the same visit, so the machine is not owed a second one.
+- Every cell and gate-host run this hardware can produce is recorded on that one machine, so no second machine is
+  owed one.
 
 #### Validation
 
@@ -553,8 +580,7 @@ passes. The run executes against the corrected 211-file source measured above at
 clean terminal audit; it is unrelated to this Direct lane and is preserved. The repository Python
 bootstrapper completes `test init` from the pristine native demo state. Its operator test config measures
 `8a88f68edd459803fe6ffa8a60cabc4615fea91ce489842a6ba798fbab43136b`. The complete `test run all`
-starts at 04:25:40 UTC. The complete native host static gate already passed on this visit, as recorded
-in phase 29.
+starts at 04:25:40 UTC. The complete native host static gate already passed on this visit.
 
 The first `hello-world` generation (`run-d51d791325677`) pulls published CUDA base
 `sha256:e4faab53cfaf88898c4e7c5c838396daa08f82cf4cb387906b8d35d181fdfa7a` and builds image
@@ -661,7 +687,7 @@ stopped. All four Harness leases encode `closed` at generations 4, 8, 12, and 16
 encode `available` at generations 3, 7, 11, and 15. No mode, generated-config ownership, or data-root
 ownership record remains. The generated project config is absent, `.test_data` is empty, the operator
 test config retains its exact hash, and no project process remains. The 212 covered files remeasure to
-the original digest retained in this run's dated evidence. The same visit's complete host static gate is recorded in phase 29.
+the original digest retained in this run's dated evidence.
 
 #### Remaining Work
 
@@ -678,8 +704,8 @@ None.
 
 Re-establish native NVIDIA acceptance after the shared demo's terminal ownership assertions,
 assertion-frame durable-root projection, and provider reachability admission change.
-The same native Linux hardware visit also collects its x86_64 Linux host-static evidence, owned
-separately by the host-portability phase (§ JJ); this phase closes on its own NVIDIA gate.
+The same native Linux machine also collects its x86_64 Linux host-static evidence, which is this phase's own
+x86_64 Linux gate-host run (§ JJ).
 
 #### Deliverables
 
@@ -808,8 +834,7 @@ The 25-root, 845-file source digest matches
 The Poetry environment is installed, and the installed GHC 9.12.4 is temporarily selected in
 place of the host's GHC 9.14.1 default. Repository-bootstrapper `test init` starts at
 19:10:11 UTC. The complete native host static gate passes on the same visit; its dated
-commands and results are recorded in
-[host-portability acceptance](phase-29-host-portability-acceptance.md), Sprint 29.5.
+commands and result are recorded in the x86_64 Linux row of this phase's [Recorded runs](#recorded-runs).
 
 The complete cold `test init` exits 0 by 19:28:25 UTC and writes operator config
 `8a88f68edd459803fe6ffa8a60cabc4615fea91ce489842a6ba798fbab43136b`. The published CUDA/amd64
@@ -881,11 +906,17 @@ None.
 
 Establish native Linux/NVIDIA acceptance against the source tree whose paths this phase's
 `**Evidence covers**` names. The documentation-validator and digest changes in the governance phase
-expire the recorded acceptance under § C; the dated evidence retains the source digest it exercised.
+expire the recorded acceptance under § C; so do the one-machine standards, which revise the standards file that
+every deferred phase's covers digest measures, and the wider covers set, which now names the host-portable tree
+this phase's x86_64 Linux gate-host run exercises. The dated evidence retains the source digest it exercised.
+This sprint runs the live matrix on the one machine this phase declares; Sprint 27.13 records the x86_64 Linux
+gate-host run on that same machine.
 
 #### Deliverables
 
 - The complete declared live matrix reports `10/10 passed` with observed accelerator placement.
+- A Direct Harness run observes the registry Deployment and its owned record, then observes their
+  release and the new acquisition in the same run's recreation.
 - The terminal ownership audit confirms the run releases its project, config, data, and process ownership.
 - Dated gate evidence records the native Linux/NVIDIA host, commands, result, and measured covers digest.
 
@@ -898,8 +929,10 @@ the digest measured over this phase's `**Evidence covers**` paths. This sprint h
 
 #### Remaining Work
 
-- Run the complete declared native Linux/NVIDIA gate and terminal ownership audit.
-- Record its dated evidence and measured covers digest before marking the sprint and phase `Done`.
+- Run the declared live native Linux/NVIDIA matrix and the terminal ownership audit on the one machine this phase
+  declares.
+- Record the Direct Harness registry Deployment and ownership observations across destroy and recreation.
+- Record its dated evidence and the covers digest it measures before marking the sprint `Done`.
 
 ### Sprint 27.12: Platform journey evidence [Planned]
 
@@ -923,6 +956,57 @@ Run the phase’s existing full matrix and platform-specific obligations. Match 
 
 Record the real platform campaign and reconcile the complete routed journey roster.
 
+### Sprint 27.13: Gate-host acceptance on x86_64 Linux [Planned]
+
+**Status**: Planned
+**Implementation**: none — this sprint records a run
+**Substrates**: nvidia
+**Contracts checked**: [platform testing](../documents/engineering/testing.md), [code checks](../documents/engineering/code_check_doctrine.md)
+
+#### Objective
+
+Record the x86_64 Linux gate-host run on the machine this phase declares: the host static gate (§ JJ) and the
+standalone documentation and structural tools, natively on that machine's x86_64 Ubuntu. The run fills the
+`linux-cpu` on x86_64 cell of § JJ's coverage matrix and makes no substrate claim; Sprint 27.11 runs the live matrix
+on the same machine. It is evidence for an x86_64 Linux gate host and for no other: the arm64 Linux and macOS gate
+hosts belong to the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), and the Windows gate host to
+the [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md), each on its own machine.
+
+The run is made at the host's default open-file limit and records the soft limit it ran under.
+[Sprint 25.31](phase-25-documentation-reconciliation.md) makes the test sources read strictly and hold at each host's
+default descriptor limit; this sprint records the run. The default is the reason: on 2026-12-15 the first complete
+`cabal test all` from `core/` in an x86_64 Ubuntu 24.04.5 CPU guest, whose soft limit is the Ubuntu default of 1,024,
+failed 95 of 6,123 cases with “Too many open files” before that sweep, and the same suite passed all 6,123 with the
+soft limit at 1,048,576.
+
+#### Deliverables
+
+- `cabal build all` from `core/` and all four commands of the
+  [host static gate](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) pass natively on
+  the x86_64 Linux gate host at its default open-file limit, with the soft limit recorded beside each run.
+- The standalone documentation and structural tools run as ordinary native processes on x86_64 Ubuntu, and one
+  quality-tool receipt records the actual compiler, source selection, platform branches, checker and policy identity.
+- Every difference from another family's totals is enumerated against the suites' own platform conditions, and the
+  § JJ absence guards are shown to have run on this family rather than passed vacuously.
+- A dated `**Gate evidence**` row names the family, architecture, machine and toolchain, each command with its totals,
+  and the covers digest measured before and after the run, so the row names the tree it tested.
+
+#### Validation
+
+Record the host's soft open-file limit (`ulimit -Sn`) and leave it at the default. Run `cabal build all` from `core/`
+and the four commands of § JJ, each as a separate invocation, then the standalone documentation and structural tools,
+and measure this phase's covers digest with the quality tool's `digest` command before and after. Verify the source
+inventory, UTF-8, case and path handling, required CPP coverage, tool and policy identity, and retained warnings. A
+run on another gate host, or at a raised open-file limit, does not close this sprint. This sprint has no current-tree
+run.
+
+#### Remaining Work
+
+- Run `cabal build all` from `core/`, the four commands of the host static gate, and the standalone documentation and
+  structural tools on the NVIDIA machine's x86_64 Ubuntu host at its default open-file limit.
+- Record the soft limit, each command's totals, the quality-tool receipt, the covers digest measured before and
+  after, and the dated `**Gate evidence**` row before marking the sprint `Done`.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
@@ -936,12 +1020,29 @@ repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo
 followed by the terminal ownership audit and ambient-state audit ; pass ;
 covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 
+The next row records the x86_64 Linux gate-host run of 2026-10-21. It establishes only its own run, for the covered
+source and the machine it names; it does not stand in for the run Sprint 27.13 records.
+
+**Gate evidence**: 2026-10-21 ; `matt-caledon-desktop`, native x86_64 Ubuntu 24.04.5 LTS,
+Linux 7.0.0-38-generic, GHC 9.12.4, Cabal 3.16.1.0, Poetry 1.8.2,
+repository-venv Python 3.12.3 ; `cabal build all` and plain `cabal test all` from `core/`,
+`cabal build all` and plain `cabal test all` from `demo/`,
+`poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+
 ## Remaining Work
 
-- Sprint 27.11: re-run the declared native Linux/NVIDIA acceptance and terminal ownership audit against
-  the covered source tree, then record dated gate evidence with its measured digest.
+- Sprint 27.11: re-run the declared live native Linux/NVIDIA matrix and terminal ownership audit against
+  the covered source tree on the one machine this phase declares, then record dated gate evidence with its
+  measured digest.
 
 - Sprint 27.12: Record the real platform campaign and reconcile the complete routed journey roster.
+
+- Sprint 27.13: record the x86_64 Linux gate-host run on that same machine — `cabal build all` from `core/`, the four
+  commands of the host static gate (§ JJ) at the host's default open-file limit, and the standalone documentation and
+  structural tools natively on x86_64 Ubuntu — with the soft limit, the covers digest measured before and after, and
+  the dated evidence row.
 
 ## Documentation Requirements
 
@@ -950,6 +1051,8 @@ covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 
 **Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
+- `documents/engineering/code_check_doctrine.md` — the standalone documentation and structural tools run natively on
+  x86_64 Ubuntu.
 - `documents/engineering/cluster_lifecycle.md` — the accelerator-capable cluster driver.
 - `documents/engineering/accelerator_daemon.md` — the CUDA worker and in-cluster placement.
 

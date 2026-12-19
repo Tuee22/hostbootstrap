@@ -17,6 +17,10 @@ module HostBootstrap.Substrate.Provider.GuestVm (
     ownedGuestVmRecordDirectory,
     ownedGuestVmInstallLocation,
     provisionOwnedGuestVm,
+    provisionOwnedWsl2GuestVm,
+    reachOwnedWsl2GuestVm,
+    stopOwnedWsl2GuestVm,
+    deleteOwnedWsl2GuestVm,
     observeOwnedGuestVm,
     readyOwnedGuestVm,
     probeRunningOwnedGuestVm,
@@ -29,20 +33,25 @@ module HostBootstrap.Substrate.Provider.GuestVm (
 ) where
 
 import Control.Exception (IOException, displayException, try)
-import Control.Monad (unless, void, when)
+import Control.Monad (forM_, unless, void, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT (ExceptT), runExceptT, throwE)
+import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Builder as Builder
+import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (isAsciiUpper, isControl, toLower, toUpper)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import Data.Word (Word64)
 import HostBootstrap.Cluster.Cordon (budgetFromResources, budgetStorageBytes)
 import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget)
 import HostBootstrap.Context (ResourceEnvelope (ResourceEnvelope))
 import HostBootstrap.Effect.Interpreter (interpretHostCommand)
 import HostBootstrap.Effect.Run (CapturedRun (..))
-import HostBootstrap.Effect.Vocabulary (HostCommand)
+import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand)
 import HostBootstrap.HostConfig (HostConfig)
+import HostBootstrap.HostTool (HostTool (Wsl))
 import HostBootstrap.Lift (LiftLeaf (RawCmd), foldLeafCommand)
 import HostBootstrap.Ownership.Clause (Bound, Recorded, recordedEvidence)
 import HostBootstrap.Ownership.Object
@@ -52,6 +61,7 @@ import HostBootstrap.Ownership.Primitive (
     recordReportedOrigin,
     reenterStoredReportedObject,
     reobserveReportedIdentity,
+    resumeReportedRemoval,
     rowObserveIdentity,
     withOwnershipRow,
  )
@@ -63,6 +73,7 @@ import qualified HostBootstrap.Ownership.Shipped as Shipped
 import HostBootstrap.Ownership.Tape (
     RecordSubject (RecordSubject),
     RecordTape,
+    forgetRecord,
     publishBoundRecord,
     publishFreshRecord,
     readRecordUnder,
@@ -70,7 +81,22 @@ import HostBootstrap.Ownership.Tape (
     recordTape,
     storedOriginRecord,
  )
-import HostBootstrap.Protected (ProtectedError, ProtectedSession, RecordKey, mkRecordKey, openExistingProtectedStore, openProtectedStore, withProtectedEntry)
+import HostBootstrap.Protected (
+    Expectation (ExpectAbsent, ExpectVersion),
+    ProtectedError,
+    ProtectedSession,
+    RecordKey,
+    compareAndDeleteProtectedRecord,
+    compareAndSwapProtectedRecord,
+    mkRecordKey,
+    openExistingProtectedStore,
+    openProtectedStore,
+    protectedRecordBytes,
+    protectedRecordVersion,
+    readProtectedRecord,
+    withProtectedEntry,
+ )
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
 import HostBootstrap.Substrate.Provider (
     HostPathShare (..),
     ProviderKind (..),
@@ -88,7 +114,9 @@ import HostBootstrap.Substrate.Provider.Ownership (
  )
 import HostBootstrap.Substrate.Provider.Report
 import HostBootstrap.Substrate.Provider.Resume
-import HostBootstrap.Substrate.Provider.WslDisk (WslDiskAdmission (..), reconcileWslDiskCap)
+import HostBootstrap.Substrate.Provider.WslDisk (WslDiskAdmission (..), classifyWslDiskCap, reconcileWslDiskCap)
+import HostBootstrap.Wire.LittleEndian (word64LE)
+import HostBootstrap.Wsl2 (wslShutdownArgs)
 import HostBootstrap.Wsl2.Registration (observeWslRegistration, wslRegistrationIdentity)
 import System.Directory (doesDirectoryExist, pathIsSymbolicLink)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -285,7 +313,27 @@ standing lease cfg session key owned = do
     pure (value, observation)
 
 provisionOwnedGuestVm :: HostConfig -> OwnedGuestVm -> IO (Either ProviderOwnershipFault ProviderProvisionOutcome)
-provisionOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key -> do
+provisionOwnedGuestVm = provisionGuestVm Nothing
+
+{- | Acquire the prepared wall under the same native entry as provisioning.
+The callback returns the epoch observed at the per-user wall.
+-}
+provisionOwnedWsl2GuestVm ::
+    ProviderStartProjectionAuthority ->
+    IO (Either ProviderOwnershipFault Word64) ->
+    HostConfig ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault ProviderProvisionOutcome)
+provisionOwnedWsl2GuestVm ProviderStartProjectionAuthority acquire cfg owned
+    | providerKind (ownedGuestVmProvider owned) == ProviderWsl2 = provisionGuestVm (Just acquire) cfg owned
+    | otherwise = pure (Left (ProviderOwnershipClause (OwnershipUnsupported "the global wall requires a WSL2 provider")))
+
+provisionGuestVm ::
+    Maybe (IO (Either ProviderOwnershipFault Word64)) ->
+    HostConfig ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault ProviderProvisionOutcome)
+provisionGuestVm acquireWall cfg owned = withGuestVmEntry owned $ \lease session key -> do
     (current, _) <- standing lease cfg session key owned
     when (providerKind (ownedGuestVmProvider owned) == ProviderWsl2) $ do
         declared <- guestBudget owned
@@ -303,8 +351,10 @@ provisionOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key ->
                     unless
                         (providerKind (ownedGuestVmProvider owned) == ProviderWsl2)
                         (bad "the owned Lima instance has no native sizing observation")
+            forM_ acquireWall (applyOwnedWslWall lease cfg session key owned)
             pure (ProvisionAlreadyOwned identity)
         _ -> withOrigin session key owned $ \recorded -> do
+            forM_ acquireWall (applyOwnedWslWall lease cfg session key owned)
             case current of
                 InstanceCreated _ _ -> pure ()
                 _ -> do
@@ -319,6 +369,150 @@ provisionOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key ->
                     pure (case current of InstanceCreated _ _ -> ProvisionRecovered identity; _ -> ProvisionCreated identity)
                 )
                 recorded
+
+{- | Record successful reload under the native installation's owner. An
+interruption after applying the file but before shutdown leaves the epoch
+unconfirmed, so the next attempt finishes the reload before booting WSL.
+-}
+applyOwnedWslWall ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault Word64) ->
+    GuestAction ()
+applyOwnedWslWall lease cfg session key owned acquire = do
+    (before, _) <- standing lease cfg session key owned
+    reloadKey <- wslReloadRecordKey owned
+    recorded <- store (readProtectedRecord session reloadKey)
+    previous <- case recorded of
+        Nothing -> pure 0
+        Just row
+            | let bytes = protectedRecordBytes row
+            , ByteString.length bytes == 8
+            , let epoch = word64LE bytes
+            , epoch > 0 ->
+                pure epoch
+        _ -> bad "the WSL wall reload record is malformed"
+    wallEpoch <- ExceptT acquire
+    when (wallEpoch == 0) (bad "the observed WSL wall epoch is zero")
+    when (previous > wallEpoch) (bad "the observed WSL wall epoch predates the confirmed reload")
+    when (previous < wallEpoch) (shutdownWslUtilityVm lease cfg owned)
+    (after, _) <- standing lease cfg session key owned
+    unless (after == before) (bad "the native WSL provider changed during wall acquisition")
+    when (previous < wallEpoch) $ do
+        let bytes = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64LE wallEpoch))
+            expected = maybe ExpectAbsent (ExpectVersion . protectedRecordVersion) recorded
+        void (store (compareAndSwapProtectedRecord session reloadKey expected bytes))
+
+wslReloadRecordKey :: OwnedGuestVm -> GuestAction RecordKey
+wslReloadRecordKey owned = store (pure (mkRecordKey ("wsl-wall-reload-v1." <> ownerClaimText (ownedGuestVmClaim owned))))
+
+shutdownWslUtilityVm :: ShippedDirectoryLease lease -> HostConfig -> OwnedGuestVm -> GuestAction ()
+shutdownWslUtilityVm lease cfg owned = do
+    void (report . classifyProviderReport providerReportLineBound =<< interpret lease cfg (hostCommand Wsl wslShutdownArgs))
+    running <- observedRunning lease cfg owned Nothing
+    when running (bad "the owned WSL distribution remained running after the utility VM shutdown")
+
+reachOwnedWsl2GuestVm ::
+    ProviderStartProjectionAuthority ->
+    IO (Either ProviderOwnershipFault Word64) ->
+    HostConfig ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault ProviderReadyOutcome)
+reachOwnedWsl2GuestVm ProviderStartProjectionAuthority acquire cfg owned =
+    withGuestVmEntryMode True owned $ \lease session key -> do
+        requireWslReverse owned
+        (current, GuestObservation observedState _ _ _) <- standing lease cfg session key owned
+        case current of
+            InstanceOwned _ identity -> do
+                running <- observedRunning lease cfg owned observedState
+                applyOwnedWslWall lease cfg session key owned acquire
+                captured <- execUnderEntry lease cfg session key owned ["true"]
+                pure $ case capturedExit captured of
+                    ExitSuccess -> if running then ReadyAlready identity else ReadyStarted identity
+                    ExitFailure _ -> ReadyNotAnswering (Text.pack (capturedStderr captured))
+            _ -> bad "the retained WSL registration has no bound native identity"
+
+stopOwnedWsl2GuestVm ::
+    ProviderStartProjectionAuthority ->
+    IO (Either ProviderOwnershipFault ()) ->
+    HostConfig ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault ())
+stopOwnedWsl2GuestVm ProviderStartProjectionAuthority restore cfg owned =
+    withGuestVmEntryMode True owned $ \lease session key -> do
+        requireWslReverse owned
+        withBound lease cfg session key owned $ \bound _ -> do
+            ExceptT restore
+            shutdownWslUtilityVm lease cfg owned
+            (_, GuestObservation _ origin _ _) <- standing lease cfg session key owned
+            void (clause (pure (reobserveReportedIdentity bound origin)))
+
+{- | Keep the bound registration record until the exact native absence and
+wall restoration have both settled. This is also the retry point after an
+interrupted unregister, including an interruption during wall restoration.
+-}
+deleteOwnedWsl2GuestVm ::
+    ProviderStartProjectionAuthority ->
+    HostCommand ->
+    IO (Either ProviderOwnershipFault ()) ->
+    HostConfig ->
+    OwnedGuestVm ->
+    IO (Either ProviderOwnershipFault ())
+deleteOwnedWsl2GuestVm ProviderStartProjectionAuthority unregister restore cfg owned =
+    withGuestVmEntryMode True owned $ \lease session key -> do
+        requireWslReverse owned
+        held <- clause (readStoredRecordUnder (guestTape session) key)
+        GuestObservation _ origin carried _ <- observe lease cfg owned
+        case held of
+            Nothing -> unless (origin == OriginAbsent) (bad "an unowned WSL registration occupies the retained name")
+            Just stored -> do
+                let record = storedOriginRecord stored
+                    owner = ownedGuestVmClaim owned
+                unless (originRecordKind record == ReportedObject owner && originRecordOrigin record == OriginAbsent) $
+                    bad "the retained native registration belongs to another origin claim"
+                removed <- clause $ reenterStoredReportedObject session (providerVmId (ownedGuestVmProvider owned)) stored $ \bound ->
+                    Right
+                        <$> runExceptT
+                            ( do
+                                case origin of
+                                    OriginAbsent -> pure ()
+                                    OriginPresent _ -> do
+                                        current <- either (throwE . ProviderOwnershipStanding) pure (providerStanding (Just record) origin carried)
+                                        case current of
+                                            InstanceOwned{} -> pure ()
+                                            _ -> bad "the retained WSL registration has no bound native identity"
+                                        void (clause (pure (reobserveReportedIdentity bound origin)))
+                                        void (report . classifyProviderReport providerReportLineBound =<< interpret lease cfg unregister)
+                                GuestObservation _ after _ _ <- observe lease cfg owned
+                                unless (after == OriginAbsent) (bad "the retained WSL name still has a native registration")
+                                ExceptT restore
+                                shutdownWslUtilityVm lease cfg owned
+                                GuestObservation _ finalOrigin _ _ <- observe lease cfg owned
+                                unless (finalOrigin == OriginAbsent) (bad "a registration appeared during WSL wall restoration")
+                                clearWslInstallationRecords session owned
+                                clause (resumeReportedRemoval bound finalOrigin (const (forgetRecord (guestTape session) key)))
+                            )
+                either throwE pure removed
+
+clearWslInstallationRecords :: ProtectedSession session -> OwnedGuestVm -> GuestAction ()
+clearWslInstallationRecords session owned = do
+    diskKey <- store (pure (mkRecordKey "wsl-installed-storage"))
+    reloadKey <- wslReloadRecordKey owned
+    disk <- store (readProtectedRecord session diskKey)
+    forM_ disk $ \row -> do
+        void (either (throwE . ProviderOwnershipClause) pure (classifyWslDiskCap (ownedGuestVmClaim owned) (protectedRecordBytes row)))
+        void (store (compareAndDeleteProtectedRecord session diskKey (ExpectVersion (protectedRecordVersion row))))
+    reloaded <- store (readProtectedRecord session reloadKey)
+    forM_ reloaded $ \row ->
+        void (store (compareAndDeleteProtectedRecord session reloadKey (ExpectVersion (protectedRecordVersion row))))
+
+requireWslReverse :: OwnedGuestVm -> GuestAction ()
+requireWslReverse owned =
+    unless (providerKind (ownedGuestVmProvider owned) == ProviderWsl2) $
+        throwE (ProviderOwnershipClause (OwnershipUnsupported "the retained global wall requires a WSL2 provider"))
 
 withOrigin ::
     ProtectedSession session ->

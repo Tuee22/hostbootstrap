@@ -15,7 +15,7 @@ HTTP-only services use the Playwright request client. The three browser engines 
 
 The [service runtime](../../DEVELOPMENT_PLAN/phase-22-service-runtime.md) owns the reusable proof with a
 small routed service. Its coverage contract exists. `HostBootstrap.Service.Routed` admits a plan only when the
-[service-owned inventory](../../quality/routed-service/inventory.json) agrees with Playwright's discovery and with
+service-owned inventory (`quality/routed-service/inventory.json`) agrees with Playwright's discovery and with
 the routes the service reports serving, and when every surface it covers has a journey of its own kind that
 declares a request on the surface's route, all before any browser starts. It closes a run into one receipt per case
 only when the runner's report and the service's own request journal agree, so a missing engine result, a skipped

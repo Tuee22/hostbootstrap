@@ -219,8 +219,8 @@ terminal acceptance phases confirm the rest on real hardware: the
 [Apple Silicon substrate](phase-26-apple-silicon-substrate.md), [NVIDIA GPU
 substrate](phase-27-nvidia-gpu-substrate.md), and [Windows and WSL2
 substrate](phase-28-windows-and-wsl2-substrate.md) phases confirm each context's capabilities and placement,
-and the [host-portability acceptance phase](phase-29-host-portability-acceptance.md) confirms that the
-host static gate passes host-native on every supported gate host.
+and each also runs the host static gate host-native on the gate hosts its own machine produces, so that
+between them the three confirm it on every supported gate host.
 The [demo runbook](../documents/operations/demo_runbook.md) owns operator instructions.
 
 ## Quality component boundaries

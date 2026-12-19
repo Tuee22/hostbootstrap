@@ -7,8 +7,8 @@
 and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` to
 qualify the foreign-bytes recovery assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` ; pass ; covers cec9ec27782fc9a011ef50db53893f503697312448eb1f959cf3fcca4f797b4d
 **Evidence covers**: `quality/scopes/18.yaml`
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot with the working tree's scope digest ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` at open-file soft limit 524,288 (6,331 of 6,331 core cases in 4,669.75 s, both quality controls passed, opt-in provider confirmation absent), and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` (1/1 in 22.31 s) ; pass ; covers 31219b526420ae75398cb4ac81c01d90188b654019af67c79ad9a9969c127a31
 
 > **Purpose**: Let the next invocation resolve whatever a killed predecessor left, without ever adopting state
 > it cannot attribute.
@@ -19,6 +19,8 @@ Every durable record the lower phases write exists so that this phase can act on
 leaves a mode, a lease, ownership records, sessions, fences, and possibly real resources. Recovery classifies
 each of those totally, resolves the branches it can prove safe, and stays fail-closed on the rest — naming
 exactly what an operator must resolve rather than deleting on a guess.
+The snapshot declares recovery membership for durable resources independently of the reverse walk.
+Reverse callbacks may still run for work that has no separate owned resource.
 
 ## Sprints
 
@@ -3763,11 +3765,349 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 18.31: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep of 2026-12-17 to 2026-12-18 over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0) with the soft open-file limit at 1,048,576 and the live provider confirmation set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). From the isolated control directory, `cabal test --offline recovery-ownership-controls --test-show-details=direct` passed on the desktop (1 case in 26.09 seconds). No source covered by this phase was edited during these runs; the Phase 18 covers digest measured b549bfab2814b44142ddd1409b133fb162a3e001d424c5fce134a56ee5d08324 after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.32: Declare own resource record membership independently of reverse callbacks [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Snapshot/Core.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Step`, `HostBootstrap.Lifecycle.Plan`, and
+`HostBootstrap.Lifecycle.Snapshot.Core` (3; cap 3)
+**Sprint budget**: one step declaration and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Give a plan author an explicit declaration for a reverse-managed step whose work has no separate own
+resource record. Bind that declaration into the canonical snapshot while retaining the step in the
+normal reverse walk.
+
+#### Deliverables
+
+- Assign a separate snapshot format to plans that use the declaration. Decode each previously
+  supported version with its recorded membership rule. Plans that use the existing declaration
+  vocabulary reproduce their previous canonical bytes.
+- Skip only the declaring step's own operation when reading durable membership. Preserve its
+  projected operations, exact frame, and reverse adapter. Continue to require the complete declared
+  set and refuse unexpected records.
+
+#### Validation
+
+On 2026-12-18, a completed Production deployment on native x86_64 Linux CPU with Incus declared
+13 members in its source snapshot. Five durable recovery members existed at the root and child
+plan addresses. The additional stored Docker daemon record is preserved and excluded from recovery
+membership. `project up` over a changed message refused the set before activating the candidate.
+The owned registry record and its generation, resource version, and Kubernetes Deployment UID
+remained unchanged. The worked demo phase records the command and cleanup.
+
+Exercise one plan with both the new declaration and an exact projected member. Check canonical
+decode, the reverse adapter and projected member, and preservation of earlier format and membership.
+Run the phase's declared gate.
+
+On matt-caledon-desktop, the isolated recovery ownership control passed its one case in 30.48 seconds.
+It compiled the healthy fixture and the mutation, and rejected the foreign-config adoption in the
+mutated fixture. Fourmolu 0.19.0.1 and HLint 3.10 passed on the three production modules. The
+warning-clean core test build passed. The focused `cabal test --offline hostbootstrap-core-test`
+selection passed five cases in 9.16 seconds, including explicit membership, unexpected-record
+refusal, version-10 topology, version-11 snapshot persistence, and the seeded registry migration.
+The complete core leg passed 6,327 of 6,327 in 4,176.53 seconds and the provider baseline and both
+quality controls passed. The host used its inherited open-file soft limit of 524,288. The scope digest
+was `4dcd0f97d2b19a3927e4d5eac8a67a41953e0e71ca8cfc08037f72748fc4a832` before and after the run.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.33: Continue an installed revision in its retained snapshot format [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/ProjectPlan/Construct.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Plan`, `HostBootstrap.Lifecycle.Mode`, and
+`HostBootstrap.ProjectPlan.Construct` (3; cap 3)
+**Sprint budget**: one retained-encoding rule and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Continue, stop, or destroy an installed Production revision under the exact plan digest and bytes
+it already holds when the project adopts the explicit membership declaration. A newly bound root
+selects the encoding for its own declarations. Every child uses the encoding selected by its root.
+
+#### Deliverables
+
+- Reproduce the stored or signed digest from the newly authored plan before admitting a compatible
+  encoding. Continue to require exact agreement with the protected bytes where they are available.
+- Keep membership interpretation bound to the selected bytes throughout ordinary continuation,
+  child projection, and reverse traversal. A configuration or operation change still requires
+  the ordinary migration checks.
+
+#### Validation
+
+Exercise the installed version-11 revision with a version-12 declaration, including same-config
+Up and signed child reconstruction. Exercise a changed configuration and confirm it differs.
+Include the result in the phase's declared gate.
+
+On 2026-12-18, the focused native core selection passed all 19 cases in 2.91 seconds. It
+recreated the exact retained version-11 bytes at root and at signed child admission, reproduced
+both version-11 and version-12 projections, and distinguished a changed configuration from a
+same-config continuation. Fourmolu and HLint passed. The phase gate follows the open native
+provider recovery work.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.34: Declare native recovery for a provider and its contained resources [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`
+**Production modules**: `HostBootstrap.Step` and `HostBootstrap.Lifecycle.Plan` (2; cap 3)
+**Sprint budget**: one reverse adapter declaration and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Let an authored provider node and its source-share node select the exact native recovery adapter
+for their owned operations. Keep their declared callbacks for the ordinary traversal.
+
+#### Deliverables
+
+- Bind the native choice to canonical provider, share and projected alias operation identities.
+  The independently reconstructed plan and signed child plan reproduce the same choice.
+- Keep previously installed snapshot bytes reproducible. An arbitrary callback retains its own
+  adapter identity and requires separate authority before configless recovery can use it.
+
+#### Validation
+
+Exercise the native choice, an unrecognized operation, and reproduction of an installed snapshot
+that used the ordinary callbacks.
+
+On 2026-12-18, the focused native core selection passed all five cases in 0.66 seconds. It recovered
+the provider and projected alias coordinates with the native adapter, reproduced the installed
+ordinary-callback digest, and refused the adapter under an older encoding or on an unrelated step.
+Fourmolu and HLint passed on the changed production modules.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.35: Settle provider-bound resources during Production migration reverse [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Mode` and `HostBootstrap.Lifecycle.Recovery` (2; cap 3)
+**Sprint budget**: one recovery batch adoption and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Use the exact provider generation's committed stop or release to settle its own share and guest
+alias in the native Production migration reverse. The child batches settle before the provider.
+
+#### Deliverables
+
+- Have Down retain the share and alias after the owned provider stops. Have Destroy release them
+  after the matching provider deletion, using each recorded predecessor at its original address.
+- Check the provider generation, root frame and plan lineage before each settlement. Resume from
+  proved progress if the owner is interrupted between the provider and dependent records.
+
+#### Validation
+
+Exercise an exact Incus fixture with a provider, share and guest alias, a substituted provider
+origin, and a retry after the provider settles. Check both public reverse verbs.
+
+On 2026-12-18 the first selected fixture left its projected alias unsettled during the seed Up.
+After the fixture took its prepared alias gate, the selected public process case passed in 5.72
+seconds. In the exact-generation scenario, Down kept all three records owned. Destroy deleted
+the provider and was interrupted at the protected release checkpoint. Its retry released the
+provider, share and alias without a second backend delete. The mismatched-generation scenario
+refused before a provider mutation or a protected record change. The provider in both scenarios
+was simulated. The isolated recovery ownership control passed in 29.10 seconds.
+
+The first full native attempt lost its executable to a concurrent rebuild in the shared Cabal
+directory. The remaining cases saw an installed binary name ending in `(deleted)`. The documentation
+case also identified evidence expiry in two phases that cover the shared CLI module. The migration
+driver now maps its approved native provider operation to the existing checked CLI executor.
+The shared module is back at its covered bytes and both older digests match their evidence.
+
+With isolated Cabal build directories, the recovery ownership control passed in 23.60 seconds.
+The targeted repeat also passed both public migration cases and the governed documentation case
+in 93.62 seconds. The complete sweep with an external `--builddir` exposed a test harness constraint:
+compile-fail fixtures locate the running test binary through `core/dist-newstyle/cache/plan.json`
+or `demo/dist-newstyle/cache/plan.json`, and reported zero matching rows. The repeat uses the usual
+Cabal layout in a private native snapshot of the checkout. The snapshot's 1,592 files were copied
+and checked byte for byte, with the same phase digest as the working tree.
+
+The snapshot's targeted selection passed the failed-Up compiler-context case, the native provider
+migration case and the governed documentation case in 65.73 seconds. Its isolated recovery ownership
+control passed in 17.60 seconds. The core suite passed all 6,330 cases in 3,984.73 seconds. The cold
+aggregate stopped when Cabal attempted to run the first quality control before registering the
+source-inventory library. The missing component was built in the same candidate checkout for the
+control repeat and complete confirmation.
+
+Both targeted controls passed. The complete default-layout confirmation then exited 0. The core
+suite passed all 6,330 cases in 4,051.82 seconds, the core-prefix control passed in 45.48 seconds,
+and the three source-inventory controls passed in 0.02 seconds. The inherited open-file soft limit
+was 524,288. The snapshot and working tree both measured the digest in the gate evidence after the
+confirmation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.36: Re-arm the installed Production encoding after teardown [Done]
+
+**Status**: Done
+**Production modules**: `HostBootstrap.Lifecycle.Mode`, `HostBootstrap.Lifecycle.Plan`, and
+`HostBootstrap.ProjectPlan.Construct` (3; cap 3)
+**Sprint budget**: one Production profile read and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+A fresh Production invocation with an existing snapshot builds the exact installed plan before
+creating a lifecycle context or binding the lease. A Production project with an empty snapshot
+slot uses its currently declared snapshot format.
+
+#### Deliverables
+
+- Read the retained Production digest through the verified unbound lease and its one-use profile
+  slot. Use it only to select an encoding that reproduces the digest from the admitted plan.
+- Keep the exact snapshot persistence and binding checks on specification, configuration, plan
+  digest, and canonical bytes.
+- Exercise same-configuration Up after a completed Destroy and compare the protected snapshot
+  before and after re-arming. Exercise a fresh root with the same new declarations.
+
+#### Validation
+
+On the dedicated Linux CPU guest, the updated demo's public `project destroy` accepted the retained
+version-11 plan and exited 0. The next `project up` with the same configuration exited 1 before
+provisioning. Revision 1 proposed a different plan digest while its immutable snapshot retained the
+version-11 digest. The nested Incus inventory stayed empty. The observation is recorded in
+[Sprint 24.99](phase-24-worked-demo.md#sprint-2499-the-demo-adopts-the-managed-registry-record-done).
+
+On the native host, the initial selected run passed five existing recovered-plan, terminal Down,
+and authority-placement cases. The new process fixture stopped at specification finalization with
+`MissingForwardChildPlan`. Its root-only specification now supplies the existing refusing child
+projector. The initial isolated recovery ownership control passed in 35.55 seconds. The fast
+documentation check passed, and all 22 other Done deferred phase digests matched their evidence.
+
+The exact `Production re-arms a closed snapshot in its installed encoding` case passed in 4.66
+seconds. The public Destroy closed the original Production lease. Up with the new declarations
+reused the exact version-11 protected snapshot, including its record version. The separate fresh
+Production Up wrote version 12. Both fixtures completed their final Destroy.
+
+The remaining selection passed all 35 profile, sealed export, registry migration, and provider
+reverse cases in 17.67 seconds. The isolated recovery ownership control passed on the final source
+snapshot in 28.56 seconds. The complete `core/` test run began at 03:07:14 UTC on 2026-12-19 on
+the same candidate with the inherited open-file soft limit of 524,288. It exited 0 at 04:16:36 UTC.
+All 6,331 core cases passed in 4,089.62 seconds, the core-prefix control passed in 46.39 seconds,
+and all three source-inventory controls passed in 0.02 seconds. The provider suite returned its
+baseline pass with live confirmation absent. The working tree and the isolated source snapshot
+both measured `d13d0c19846b60d0270b9fb09d986edc1845a72ae8c82875ec586699dbedeab0`.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.37: Validate migration reverse with a retained Kind exposure [Done]
+
+**Status**: Done
+**Production modules**: none. Sprint 16.124 owns the shared adapter correction.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The Production migration reverse uses the corrected Kind adapter for a retained cluster that owns
+a hosted registry and an exposure relay.
+
+#### Deliverables
+
+- Validate the same recovered Kind adapter through the Phase 18 gate after Sprint 16.124 closes.
+- Check the existing Production hosted-registry migration and native provider recovery cases on
+  the same candidate. Sprint 24.99 owns the worked demo's live reverse confirmation.
+
+#### Validation
+
+The live migrated Down in Sprint 24.99 reached the recovered Kind adapter and refused on its
+retained-record preflight. The owned cluster and registry remained present. Sprint 16.124 owns the
+adapter defect.
+
+Phase 16 closed on 2026-12-19 UTC after its full core confirmation, Linux CPU Kind run, and
+isolated ownership control passed. The Phase 18 gate uses the same corrected adapter. The core
+inventory includes `Production migration retains and releases its hosted registry record`,
+`Production migration reverse settles the exact provider share and alias`, and
+`a recovered cluster releases only its exact bound node identities`.
+
+On the native x86_64 snapshot, `cabal test --offline recovery-ownership-controls --test-show-details=direct`
+passed in 22.31 seconds. Its healthy candidate refused foreign generated-config bytes, its compiled
+mutant admitted them, and the assertion detected that change. The checkout retained the healthy
+source. The fresh complete `cabal test all` began at 13:06:45 UTC on 2026-12-19 with inherited
+open-file soft limit 524,288 and 6,331 distinct core case IDs. The working and native candidate
+scope digests matched at `31219b526420ae75398cb4ac81c01d90188b654019af67c79ad9a9969c127a31`.
+The command exited 0 at 14:28:09 UTC. All 6,331 core cases passed in 4,669.75 seconds, including
+the hosted registry migration, exact provider share and alias release, and recovered Kind relay
+cases. The core-prefix and source-inventory controls passed. The opt-in provider component
+reported that live confirmation was absent.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
-These dated rows cover the commands and inputs recorded at the time. The current gate additionally
-requires the open qualifications above.
+These dated rows cover earlier runs and their recorded inputs.
 
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot with the working tree's scope digest ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` with inherited open-file soft limit 524,288 (6,331 of 6,331 core tests in 4,089.62 s, both quality controls passed, opt-in live provider confirmation absent), and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` (1 of 1 in 28.56 s) ; pass ; covers d13d0c19846b60d0270b9fb09d986edc1845a72ae8c82875ec586699dbedeab0
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot with the working tree's scope digest ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` with the inherited open-file soft limit of 524,288 (6,330 of 6,330 core tests in 4,051.82 s, both quality controls passed, the provider component reported that live confirmation was absent), and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` (1 of 1 in 17.60 s) ; pass ; covers a8a1cd13a41496cddb9b13dac3055747471f6b78c6a7952094f11528e2373648
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` with the inherited open-file soft limit of 524,288 (6,327 of 6,327 core tests in 4,176.53 s, both quality controls and provider baseline passed) and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` (1 of 1 in 30.48 s) ; pass ; covers 4dcd0f97d2b19a3927e4d5eac8a67a41953e0e71ca8cfc08037f72748fc4a832
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, and its dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-progress --test-option=--color=never` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` ; pass ; covers b549bfab2814b44142ddd1409b133fb162a3e001d424c5fce134a56ee5d08324
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` ; pass ; covers cec9ec27782fc9a011ef50db53893f503697312448eb1f959cf3fcca4f797b4d
 **Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` ; pass ; covers in-gate
 **Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 

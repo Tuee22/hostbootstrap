@@ -21,6 +21,7 @@ plan.active-sprint-owner	an active split is distinct from its done parent	an Act
 plan.done-sprint-work	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
 plan.done-phase-work	the authored foundation and clean prefix agree	a Done phase declaring remaining work is refused
 plan.substrate-budget	a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline	a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline
+plan.gate-hardware	a phase names at most one gate hardware set, and the set its substrate implies	a phase names at most one gate hardware set, and the set its substrate implies
 plan.legacy-ledger	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
 plan.contract-owner	a consumer prefix ignores an unbuildable later component	a plan standard with no contracts heading, or no lettered contract, is refused
 docs.numbered-citation	the numbered-citation policy reads documentation comments, not code or runtime literals	the numbered-citation policy reads documentation comments, not code or runtime literals

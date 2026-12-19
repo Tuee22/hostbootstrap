@@ -92,7 +92,9 @@ preflight and the boundary fixture. The [worked-demo phase](../../DEVELOPMENT_PL
 the consumer's own checks.
 
 The published base tags carry the shared quality release only after the native quality-tool publication sprint of the
-[base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) republishes them.
+[base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) republishes the amd64
+tags and the native arm64 publication sprint of the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) republishes the arm64 tag.
 
 ## Authenticated derived-image gates
 
@@ -276,6 +278,8 @@ Unit seams cover:
   reference and which mounts no secret and no named build context.
 
 Live publication evidence — the dated run, the published tag, its resolved digest, and both smoke
-results — belongs in the owning development-plan sprint, which for the rolling base tags is the
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
+results — belongs in the owning development-plan sprint, which for the rolling amd64 base tags is the
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+and for the arm64 tags, published on the Apple Silicon machine, the
+[Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md).
 This page states only the ordering the sequence must hold.

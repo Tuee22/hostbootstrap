@@ -8,7 +8,7 @@ public compile-fail boundary, indexed project-plan foundation, and `DocValidator
 and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` to
 qualify the swapped-payload admission assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/' --test-option=--hide-successes --test-option=--color=never` from `core/` and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` ; pass ; covers 928701141362e839aa41b7f9cad29bfe33b45a9e437392ce9dd28e97248bad0f
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/' --test-option=--hide-successes --test-option=--color=never` from `core/` and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` ; pass ; covers c273538b6317f8c4895985f6e80d621a8fd2b70572340d80efed1f5d110ef8a5
 **Evidence covers**: `quality/scopes/13.yaml`
 
 > **Purpose**: Define the bounded root-authenticated handoff and keyless rooted-transport contracts, and the
@@ -11081,11 +11081,43 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 13.73: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. The focused selection of `HandoffSpec`, the public compile-fail boundaries, the indexed project-plan foundation and `DocValidatorSpec` ran first from `core/` and passed all 1,399 cases in 868.19 seconds. `cabal test all -j1` from `core/` then passed: the core suite reported PASS and the whole run, including the quality suites that follow it in the same workspace, took 70 minutes of wall time (21:02 to 22:12) on a host that also ran unrelated projects. `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` passed (1 case in 60.35 seconds), qualifying the swapped-payload admission assertion. No source covered by this phase was edited during these runs; the Phase 13 covers digest measured c273538b6317f8c4895985f6e80d621a8fd2b70572340d80efed1f5d110ef8a5 after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/' --test-option=--hide-successes --test-option=--color=never` from `core/` and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` ; pass ; covers 928701141362e839aa41b7f9cad29bfe33b45a9e437392ce9dd28e97248bad0f
 **Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/'` ; pass ; covers in-gate
 **Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` ; pass ; covers in-gate
 

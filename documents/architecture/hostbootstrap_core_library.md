@@ -49,7 +49,9 @@
   truncated key, and sets the new secret to mode 0600 on POSIX; a retained seed with any group or other
   mode bit is refused. A failed link that leaves the destination absent returns its own cause, and only a
   synchronous `IOException` is caught, so an asynchronous exception aborts the install. The Windows
-  owner-only DACL on new secrets, and the refusal of a wider one, is not yet implemented. Two callers reach it:
+  owner-only DACL on new secrets, and the refusal of a wider one, is not yet implemented; the
+  [Windows and WSL2 acceptance phase](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md) owns it,
+  because only a Windows machine can build and run it. Two callers reach it:
   the Python bootstrapper's `--hostbootstrap-install-identity` entry after it installs a newly built binary,
   and a default-role `project init` whose output resolves to the executable's sibling config, whether it
   writes that file or keeps it under `--if-missing`. Child-role init,

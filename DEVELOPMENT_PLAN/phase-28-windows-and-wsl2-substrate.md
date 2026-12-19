@@ -7,21 +7,40 @@
 reporting a complete pass of the configured matrix on a native Windows host, followed by the
 terminal ownership and WSL wall audit
 Require the independently observed Windows 11/WSL2 browser/variant/backend roster and final cleanup.
+Also run `cd core && cabal build all` and all four commands of the
+[host static gate (§ JJ)](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) natively on
+the Windows gate host at its default limits, the standalone documentation and structural quality tools natively on
+Windows 11, and the Windows-only cases of Sprints 28.11 to 28.13, which the host static gate's core and demo legs
+carry. Every command runs on this one `windows/cuda` machine; nothing needs a second one.
 **Gate kind**: deferred
-**Evidence covers**: `quality/scopes/28.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/28.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `tests` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/quality` `demo/README.md` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/documents` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md`
 
 > **Purpose**: Confirm the Windows-only native host-wall backend and CUDA worker against a native Windows
 > host, exercise WSL2 as the Windows realization of the universal `linux-cpu` substrate, and confirm the
-> additional Windows behavior. Lower phases build both; this phase adds no implementation of either.
+> additional Windows behavior. Lower phases build the backend, the worker, and the provider; this phase adds only
+> the Windows-only code that no other machine can build or exercise, and the guard and deletion that depend on it
+> (Sprints 28.11 to 28.13). It owns the Windows cell of § JJ's matrix and the Windows gate-host run on the one machine
+> that carries both.
 
 ## Phase Objective
 
 This is an **acceptance phase** (§ II). Nothing depends on it, so a machine without Windows stops at the
-worked-demo phase. It carries exactly one substrate beyond the baseline.
+worked-demo phase. It carries exactly one substrate beyond the baseline, and its gate requires exactly one gate
+hardware set, `windows/cuda`: every command its gate names, and every run its sprints record, executes on that one
+x86_64 Windows machine with an NVIDIA GPU, so the phase is never interrupted by a need to switch hardware.
 
 Windows is the outer host realization that most exercises the exclusive-global-state machinery, because the WSL2 wall is a
 single host-global configuration file every distro shares — which is why the portable host-wall driver exists at
 all.
+
+The phase adds implementation only where no other machine can build or exercise it. The owner-only DACL on installed
+signing seeds (Sprint 28.11) and the Windows branch of the sealed detached launch that starts, probes, and stops the
+host accelerator daemon (Sprint 28.12) are Windows-only code: a lower phase's machine can neither compile nor run it, so
+under § C its closure belongs to the acceptance phase that declares the hardware. The guard and deletion that follow
+once no demo call site hands an interpreter an argument vector (Sprint 28.13) depend on that launch and land after it.
+Everything else this phase confirms is built by a lower phase. The phase also owns the Windows cell of § JJ's matrix,
+and it records the Windows gate-host run, which `cabal build all`, the host static gate, and the standalone quality tools
+produce natively on the same machine (Sprint 28.10).
 
 ## What this phase confirms
 
@@ -44,26 +63,47 @@ all.
   operator deleting records, the behavioural kill-and-restart confirmation that
   [Sprint 24.43](phase-24-worked-demo.md) assigns to the substrate acceptance declaring the host;
 - that a long-running gate launched from an agent harness survives, using the durable-run mechanism rather than a
-  naive background launch.
+  naive background launch;
+- the complete host static gate, with `cabal build all` from `core/`, passing host-native on the Windows gate host this
+  machine is, at that host's default limits, and the standalone documentation and structural quality tools built and run
+  natively on Windows 11 against the same covered source (Sprint 28.10). The differences between that run and another
+  family's are the ones the suites *declare* — a case skipped on Windows carries an explicit platform condition naming
+  the frame it needs — and never an undeclared difference in totals. The § JJ absence guards are non-vacuous on the
+  Windows family, so a host-shaped idiom reintroduced there fails the gate there;
+- the Windows-only code and its live confirmation on this machine: installed signing seeds readable by their owner
+  alone under a protected DACL (Sprint 28.11), the host accelerator daemon launched, probed, and stopped through the
+  sealed detached launch with no PowerShell text (Sprint 28.12), and the demo module and core free of interpreter
+  argument vectors and of a PowerShell quoter (Sprint 28.13).
 
-## What one Windows visit records
+## What the Windows machine records
 
-This phase declares exactly one substrate beyond the baseline (§ II), and its gate is the live Windows
-matrix. The same machine is also a Windows gate host, so a visit to it records two cells (§ JJ):
+This phase declares exactly one substrate beyond the baseline (§ II) and requires exactly one gate hardware set,
+`windows/cuda`. A Windows host carries the windows substrate and a Windows gate host, so the one machine fills the
+Windows cell of § JJ's matrix and produces the Windows gate-host run. The phase records every cell and gate-host run
+its own machine produces, in its own gate and in its own dated evidence, and each run names the family, the
+architecture, and the machine:
 
-| Cell | Owned by |
+| What the machine produces | Recorded by |
 |---|---|
-| Windows substrate acceptance | this phase |
-| Windows gate host, host static gate | [phase 29](phase-29-host-portability-acceptance.md) |
+| The Windows cell: the windows substrate acceptance, with its live matrix and terminal audits | this phase's live acceptance sprints, Sprint 28.5 holding the current-tree run |
+| The Windows gate-host run: `cabal build all`, the host static gate, and the standalone quality tools natively on Windows | Sprint 28.10 |
+| The Windows-only code no other machine can build or exercise, and the guard and deletion that depend on it | Sprints 28.11 to 28.13, with the live launch confirmed by the matrix of Sprint 28.5 |
+
+A cell is a hardware-coverage unit and a gate-host run is not a cell (§ JJ), so the Windows gate-host run fills no cell
+of its own. A cell or gate-host run that another phase's machine produces is that phase's and never this one's: the
+[Apple Silicon phase](phase-26-apple-silicon-substrate.md) records the macOS and arm64 Linux gate-host runs, and the
+[NVIDIA phase](phase-27-nvidia-gpu-substrate.md) records the x86_64 Linux gate-host run.
 
 A Windows host can additionally present an x86_64 Linux gate host through WSL2, which § JJ admits as a
-Linux gate host in its own right. That is a convenience rather than a requirement: the x86_64 Linux cell
-is already produced by the Linux/NVIDIA visit, and no cell is owed to two machines at once.
+Linux gate host in its own right. That is a convenience rather than a requirement: a run on such a distribution is
+evidence for its own family and architecture only, the x86_64 Linux gate-host run belongs to the machine of the NVIDIA
+phase, and no cell or run is owed to two machines at once.
 
-What this phase does **not** confirm is that the host static gate passes on a Windows outer host. That is
-a § JJ obligation every phase holds over its own suites, discharged on the ordinary host static gate long
-before this acceptance phase is reached, and Windows is an outer host realization there rather than a
-declared substrate. This phase's gate is the live `10/10` demo run and the Windows-only behavior above.
+Running the host static gate natively on Windows is not a substrate declaration (§ II). The run is evidence for the
+Windows gate host that ran it and for no other, and it confirms on the Windows family what every baseline phase's own
+suites already hold over their sources (§ JJ), each phase closing on its own gate on its own machine. This phase's gate
+is the live `10/10` demo run with its terminal audits, the Windows gate-host run, and the Windows-only behavior above,
+all run on this one machine.
 
 ## Sprints
 
@@ -295,11 +335,11 @@ None. This run confirms the Windows-only wall, ownership, and accelerator behavi
 This phase's evidence covers the host-portable tree, so ordinary source change expires its claim —
 which § G names as the expected state for an acceptance phase between runs rather than as an unclosed
 phase. The claim is re-established by running the gate on a Windows host, not by re-recording a digest
-over a tree nothing re-tested. That visit also carries the Windows gate host, and it confirms on the
-Win32 kernel the behavioural kill-and-restart that [Sprint 24.43](phase-24-worked-demo.md) assigns to the
-substrate acceptance: a hard kill of the demo's host accelerator daemon, or of the `project up` holding its
-lifecycle operation, leaves claims the next supported command resolves without an operator deleting
-records.
+over a tree nothing re-tested. That machine is also the Windows gate host, whose host static gate Sprint 28.10
+records, and the run confirms on the Win32 kernel the behavioural kill-and-restart that
+[Sprint 24.43](phase-24-worked-demo.md) assigns to the substrate acceptance: a hard kill of the demo's host
+accelerator daemon, or of the `project up` holding its lifecycle operation, leaves claims the next supported command
+resolves without an operator deleting records.
 
 #### Deliverables
 
@@ -307,7 +347,8 @@ records.
 - A gate-evidence row records the date, the gate host, the command as run, and the result.
 - The row names which program ran where two share a name, and prefers an invocation against the tree over a separately installed one.
 - The covers digest is re-measured over this phase's own paths and recorded.
-- Every cell this hardware can produce is recorded in the same visit, so the machine is not owed a second one.
+- Every cell and gate-host run this machine produces is recorded in this phase against the same tree, Sprint 28.10
+  holding the Windows gate-host run, so no run is owed to a second machine.
 - The run records, for each generation, the host-accelerator listener's runtime-assigned loopback port
   beside the registry, web, and S3 store endpoints of the same generation, and the four ports differ.
 - The kill-and-restart runs against the live Production lifecycle on the Windows gate host. The daemon's
@@ -321,7 +362,7 @@ records.
 #### Validation
 
 Closure criteria for the kill-and-restart. On the native Windows gate host, after
-[Sprint 24.43](phase-24-worked-demo.md)'s stale-claim release is in the tree, the visit records each of the
+[Sprint 24.43](phase-24-worked-demo.md)'s stale-claim release is in the tree, the run records each of the
 following with its UTC times, PIDs, command exit codes, and the owner-record and pid-file presence read
 back from the store:
 
@@ -339,7 +380,7 @@ back from the store:
   `hostbootstrap-demo.exe` daemon or `accelerator-worker.exe` process remains, and the terminal ownership and
   WSL wall audit passes as in the 2026-10-16 entry below.
 
-The same visit's matrix records, per generation, the resolved `ws://127.0.0.1:<port>/api/accelerator/daemon`
+The same run's matrix records, per generation, the resolved `ws://127.0.0.1:<port>/api/accelerator/daemon`
 exposure together with the registry, web, and S3 store loopback endpoints, and closure requires the four
 ports to differ.
 
@@ -390,7 +431,7 @@ is stopped before any live infrastructure is created when the native core prefli
 compilation defects. The live matrix and terminal audit have not run; the recorded preflight digest
 precedes those source corrections.
 
-The ownership phase then closes on the complete native Windows static gate, recorded in Sprint 29.5.
+The ownership phase then closes on the complete native Windows static gate.
 The corrected 211-file tree measures
 `8da152c4d873b944b38e6edde69f838150ff75ad0e3f2218970bba2d4c5da689`.
 Initialization resumes its isolated dependency cache through the harness-owned WMI durable launcher
@@ -469,7 +510,7 @@ implementations. It does not claim a live daemon was killed during the acceptanc
 retained in the repository, and it does not discharge the kill-and-restart closure criteria above.
 
 The protected short-close correction then passes the complete native Windows and independent x86_64
-Linux static gates, recorded in Sprint 29.5. The worked demo's complete Production sequence also passes
+Linux static gates. The worked demo's complete Production sequence also passes
 on Windows through WSL2, including an unmodified image import, native daemon startup, and terminal wall
 restoration. The new 211-file covered-source measurement is
 `4e2da7028532e4bfc2b87064e4ea19ebe2342c2ac6d53473e763757ced5fdd0f`.
@@ -911,18 +952,20 @@ covers cb608a90e5ca585ddd064cfc69010e02283159d44c926bda4b273a8bb8f3e10b
 
 #### Remaining Work
 
-- At the next native Windows visit, once [Sprint 24.43](phase-24-worked-demo.md)'s release of an owner record
+- On the native Windows machine, once [Sprint 24.43](phase-24-worked-demo.md)'s release of an owner record
   left without a pid is in the tree, run the daemon-kill and operation-holder-kill sequences in the closure
   criteria above against the live Production lifecycle, then `project down`, `project destroy`, and the
   terminal ownership and WSL wall audit, and record each step's UTC time, PIDs, exit code, and the presence
-  of the owner record and the pid file read back after it. The visit
-  re-runs the phase's declared gate in full first, since the source change expires the recorded digest.
-- The visit's tree also carries the lower-phase source changes that re-owe this gate on Windows: Sprint 7.9's
+  of the owner record and the pid file read back after it. Re-run
+  the phase's declared gate in full first, since the source change expires the recorded digest.
+- The tree also carries the lower-phase source changes that re-owe this gate on Windows: Sprint 7.9's
   `wslExecArgs` rendering `-d <distro> --exec`, which changes the argv of every WSL2 command-fold crossing;
   Sprint 6.5's Win32 host-capacity reads and Sprint 16.61's idle-timeout Haddocks in
   `Cluster/Cordon/Foundation.hs`. It carries this phase's own Sprint 28.7 exact-only WSL2 `copy-source`
-  route as well, which lands and passes the host static gate before the visit starts the declared gate, so
-  the one visit closes Sprints 28.5 and 28.7 together. The matrix run records each generation's
+  route as well, which lands and passes the host static gate before the declared gate starts, so
+  the one run closes Sprints 28.5 and 28.7 together. It also carries the Windows-only code of Sprints 28.11 to
+  28.13, whose cases pass natively on the Windows gate host first and whose launch, probe, and stop this run then
+  confirms live. The matrix run records each generation's
   host-accelerator, registry, web, and S3 store loopback ports as the closure criteria above state.
 
 ### Sprint 28.6: Revalidate Windows acceptance against shared source [Done]
@@ -1050,7 +1093,8 @@ Sprint 28.6 and the Windows acceptance before native Windows host-static validat
 After recording the complete evidence and Done statuses, native
 `cabal test hostbootstrap-core-test --test-options="--pattern DocValidator" --test-show-details=direct`
 from `core/` passes 11/11 in 6.62 seconds. This verifies documentation, status harmony,
-complete gate evidence, and covered-source currency before phase 29 begins.
+complete gate evidence, and covered-source currency before the native Windows host static gate run recorded under
+Recorded runs begins.
 
 #### Remaining Work
 
@@ -1072,7 +1116,7 @@ settles its durable share and guest alias through `runExactVmShare`. The managed
 `awaitDurableShareMounted` and reconciles the alias through the single shipped ownership row (§ W).
 [Worked-demo Sprint 24.1h](phase-24-worked-demo.md)
 implements this route and its demo regression case. This sprint and Sprint 28.5 close on the same
-native Windows visit.
+native Windows run.
 
 #### Deliverables
 
@@ -1081,7 +1125,7 @@ native Windows visit.
 - `reconcileShippedDurableAlias` and `reconcileDurableShare`, whose only caller is the WSL2 branch of
   `runCopySource`, are absent from `HostBootstrapDemo.Commands`, together with the Haddock that assigns the
   route's completion to a substrate acceptance phase, and the module imports nothing only they used.
-- The live Windows matrix of Sprint 28.5's visit runs against this tree, so the WSL2 share mount probe and alias
+- The live Windows matrix of Sprint 28.5 runs against this tree, so the WSL2 share mount probe and alias
   reconciliation inside `runExactVmShare` are confirmed on the native WSL2 surface.
 
 #### Validation
@@ -1095,8 +1139,8 @@ guard slices it. It asserts that this body contains `runExactVmShare` exactly on
 `reconcileDurableShare` occurs anywhere in `Commands.hs`. The existing case "copy-source keeps the exact
 writable share lexical before VM descent", including its assertion that `runExactVmShare` precedes
 `mintVmProviderWitness`, keeps passing. The `-Wall -Werror` demo build passes with the pruned imports, the
-four-command host static gate passes, and the native Windows matrix of Sprint 28.5's visit reports
-`10/10 passed` with this change in the tree.
+four-command host static gate passes natively on the Windows gate host, and the native Windows matrix of Sprint 28.5
+reports `10/10 passed` with this change in the tree.
 
 #### Remaining Work
 
@@ -1142,7 +1186,8 @@ no-reinstallation/no-mutation observations, exact command, date, duration and au
 #### Remaining Work
 
 - Integrate the named real-distro case and its static registration/compilation controls.
-- Run all four host-static commands and leave the live confirmation explicitly owned by Sprint 28.5.
+- Run all four host-static commands natively on the Windows gate host and leave the live confirmation explicitly
+  owned by Sprint 28.5.
 - Include its actual result in the final Windows gate evidence after all baseline phases settle.
 
 
@@ -1168,6 +1213,318 @@ Run the phase’s existing full matrix and platform-specific obligations. Match 
 
 Record the real platform campaign and reconcile the complete routed journey roster.
 
+### Sprint 28.10: Gate-host acceptance on Windows [Planned]
+
+**Status**: Planned
+**Implementation**: none — this sprint records a run
+**Substrates**: windows
+**Contracts checked**: `documents/engineering/testing.md`, `documents/engineering/code_check_doctrine.md`
+
+#### Objective
+
+Record the host static gate, with `cabal build all` from `core/`, passing host-native on this phase's machine as a Windows
+gate host, and the standalone documentation and structural quality tools built and run natively on Windows 11, against the
+source tree this phase's covered paths name. This sprint changes no source and asserts nothing the suites do not already
+assert: it confirms that what they assert holds here (§ JJ). A gate host is identified by what it is rather than by how it
+came to exist, and a run on one is evidence for its own family and architecture and for no other. The 2026-10-22 host
+static row under Recorded runs is evidence for the tree it measured, so a covered-source change since then re-owes the run
+(§ C), and this sprint records it against the current tree. Although it is numbered before Sprints 28.11 to 28.13, it
+is worked after them and after Sprints 28.7 and 28.8, because each edits covered source and would expire the run
+recorded here (§ JJ).
+
+#### Deliverables
+
+- `cabal build all` from `core/` and each of the four commands of the
+  [host static gate (§ JJ)](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness), run natively on
+  the Windows gate host as separate invocations at the host's default limits. No open-file or handle limit is raised for
+  the run and the limit in force is recorded; the test sources' strict reads are
+  [Sprint 25.31](phase-25-documentation-reconciliation.md)'s, so the sources hold the default limit rather than a raised one.
+- One dated run naming the gate host's OS version, architecture, GHC and Cabal versions, test total per leg, and duration,
+  with each difference from another family's total enumerated against the suites' own platform conditions, so a reader can
+  find the condition that explains it.
+- Every conditional test group meets its declared case count, no case is skipped, and the § JJ absence guards are
+  non-vacuous on the Windows family.
+- A native receipt for the standalone documentation and structural quality tools on Windows 11, recording the actual
+  compiler, source selection, platform branches, checker and policy identity.
+- The covers digest over this phase's covered paths, measured before the run and again after it, so the row names the tree
+  it tested.
+- A dated gate-evidence row recording the date, the gate host, the commands as run, and the result.
+- The Windows Security review of the Microsoft Defender quarantine of the generated test program described under
+  Validation, completed before the native runtime gate.
+
+#### Validation
+
+Run `cabal build all` from `core/` and the four commands in the foreground, each with an explicit timeout at the tool's
+maximum: a timeout is an unfinished run, neither a pass nor a failure. Record the covers digest before and after the run to
+confirm it names the tested tree. For the quality tools, verify the source inventory, UTF-8, case and path handling,
+required CPP coverage, tool and policy identity, and retained warnings. A run on another host does not stand in for this
+one, so a missing result keeps the Windows gate host outstanding. Confirm that each conditional test group reports its
+declared case count with no skipped case, and that each § JJ absence guard ran on this family rather than passing
+vacuously.
+
+The recorded native Windows durations size those timeouts. On 2026-10-22 the core leg of `cabal test all` exited 0 in
+379.90 seconds (about 380 seconds) and the demo leg, compilation included, in 529.06 seconds (about 529 seconds), and an
+earlier native Windows core run on 2026-09-05 took 1,243.94 seconds (about 1,244 seconds) including test compilation.
+
+A supplementary focused Windows run on 2026-11-06 was interrupted during an executable-identity copy case. Microsoft
+Defender classified the generated test program as “Program:Win32/Contebrew.A!ml” (threat 251873) and quarantined the binary
+and its temporary copy. The executable was absent afterwards, and the interrupted process returned 0 without a completed
+case total, so it established no passing runtime or acceptance evidence. Both inherited-input and null-input control
+launches then failed before process creation because the binary was absent, and Windows security settings were left
+unchanged. That is a past environment interruption, neither a replacement gate nor a passing native-host result.
+
+#### Remaining Work
+
+- Work this sprint after Sprints 28.7, 28.8, and 28.11 to 28.13 have landed: each edits covered source and would expire
+  the run recorded here.
+- Run `cabal build all` from `core/` and the complete host static gate (§ JJ) natively on the Windows gate host, and the
+  standalone documentation and structural quality tools natively on Windows 11, against the final covered source.
+- Review the generated test-program quarantine in Windows Security before the native Windows runtime gate. The interrupted
+  2026-11-06 attempt is not passing evidence, and the complete gate still has to run after the final covered-source changes.
+- Record each actual dated result and the measured covers digest before marking the sprint Done.
+
+### Sprint 28.11: Installed signing seeds are owner-only on Windows [Planned]
+
+**Status**: Planned
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`,
+`core/hostbootstrap-core/test/IdentityInstallSpec.hs`
+**Production modules**: `HostBootstrap.Identity.Install` (1; cap 3)
+**Sprint budget**: no new named contract; the Windows branch of the owner-only publication and of the retained-seed
+refusal, with the foreign imports they need; at most 400 production Haskell lines.
+**Substrates**: windows
+**Contracts checked**: `documents/architecture/binary_context_config.md`
+
+#### Objective
+
+`HostBootstrap.Identity.Install` is the private installation entry [Sprint 24.26](phase-24-worked-demo.md) has the thin
+builder invoke after copying a stable project binary; it installs or validates the handoff, build, and activation
+identities, and `validateInstalledIdentity` is the identity gate before every non-dry-run `project up`. The handoff, build,
+and activation seeds are readable by the owner alone on every host. [Sprint 24.74](phase-24-worked-demo.md) holds the POSIX
+half: each new secret is published with mode 0600, and a retained seed whose mode grants any group or other bit is refused.
+This sprint is the Windows half, which no other machine can build or run: a protected owner-only DACL with no inherited
+entries on each new secret, and the refusal of a retained seed whose DACL grants any principal other than the owner,
+SYSTEM, and Administrators.
+
+#### Deliverables
+
+- On Windows, each new secret receives an explicit protected owner-only DACL with no inherited entries, applied by the
+  Windows branch of `restrictToOwner`.
+- The secret loaders refuse a retained seed whose Windows DACL grants access to any principal other than the owner, SYSTEM,
+  and Administrators. The Windows branch of `retainedSecretAccess` reads the DACL and refuses.
+- The `Win32` package exposes no `SetNamedSecurityInfo` or DACL reader, so both need an advapi32 foreign import: for example
+  an SDDL `D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)` applied with `SetNamedSecurityInfoW`, and the DACL read back with
+  `GetNamedSecurityInfoW`.
+
+#### Validation
+
+The host static gate (`cabal test all` from `core/`) natively on the Windows gate host. `IdentityInstallSpec` gains the two
+Windows cases: the provisioned secrets' DACL is asserted owner-only, and a retained seed whose DACL grants Authenticated
+Users read is refused. Under § JJ these cases exist on every gate host and assert the refusal their row declares where the
+Windows surface is unavailable; none is skipped. The POSIX cases of [Sprint 24.74](phase-24-worked-demo.md) keep passing.
+
+#### Remaining Work
+
+- Write the Windows branch of `restrictToOwner` and the DACL refusal in `retainedSecretAccess` (both do nothing under
+  `mingw32_HOST_OS` today), with the advapi32 imports they need, and the two Windows cases in `IdentityInstallSpec`. The
+  code lands built and run on the one platform it protects, natively on this phase's machine. Delete the
+  [legacy ledger](legacy_tracking_for_deletion.md) row for these branches in the same change.
+
+### Sprint 28.12: The Windows host daemon runs through the sealed detached launch [Planned]
+
+**Status**: Planned
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`,
+`core/hostbootstrap-core/test/DetachedSpec.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrap.Detached`, `HostBootstrapDemo.Commands` (2; cap 3)
+**Sprint budget**: one new named contract (the Windows branch of the sealed detached launch, with pid-addressed
+identity and termination); at most 400 production Haskell lines.
+**Substrates**: windows
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`,
+`documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+The Windows host accelerator daemon is launched, probed, and stopped with no PowerShell text. `process` honours
+`close_fds` on Windows only when all three streams are inherited, so `withDetachedChild` cannot launch a Windows child
+that drops the launcher's captured `project up` pipe. This sprint gives `HostBootstrap.Detached` a Windows branch that
+uses the platform binding the interpreter-text rule asks for. With that branch, the Windows lane takes the same sealed
+launch as the POSIX lane, and the identity probe and forced stop are typed operations of the same module.
+
+#### Deliverables
+
+- On Windows, `withDetachedChild` spawns through `CreateProcessW`. Its `STARTUPINFOEXW` carries a
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` that names only the null-device standard input and the sink handle, with
+  `bInheritHandles = TRUE` and the flags `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
+  CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT`. The command line comes from `process`'s own
+  `System.Process.Internals.translate` over the executable and arguments, so no quoter is added. The returned
+  handle is wrapped by `System.Process.Internals.mkProcessHandle`, so `detachedChildPid`,
+  `awaitDetachedChild`, and `terminateDetachedChild` serve both platforms. The POSIX branch is unchanged.
+- `HostBootstrap.Detached` exports `DetachedProcessIdentity` (`dpiExecutable :: FilePath`,
+  `dpiCommandLine :: String`) and `detachedProcessIdentity :: Int -> IO (Either String (Maybe
+  DetachedProcessIdentity))`. On Windows the probe calls `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`,
+  `GetExitCodeProcess`, `QueryFullProcessImageNameW`, and `NtQueryInformationProcess` with
+  `ProcessCommandLineInformation`. A pid that `OpenProcess` refuses with `ERROR_INVALID_PARAMETER`, or a process
+  whose exit code is not `STILL_ACTIVE`, yields `Right Nothing`.
+- `HostBootstrap.Detached` exports `terminateDetachedPid :: Int -> IO (Either String ())`. On Windows it calls
+  `OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE)` and `TerminateProcess`, then waits at most 5 seconds with
+  `WaitForSingleObject`. A pid with no running process yields `Right ()`. On POSIX both new operations return a
+  `Left` naming the platform, and the demo's POSIX lane keeps its `Ps` and `Kill` argument vectors.
+- The module Haddock and `detachedProcess`'s Haddock state the Windows branch and the pid-addressed identity
+  and termination, and name no separate Windows host-daemon launch.
+- The demo's Windows lane launches with `hostAcceleratorDaemonLaunch` and `withDetachedChild`, as the POSIX lane
+  does. Its output therefore reaches the retained sink that `finishTracked` quotes, and Haskell writes its pid
+  file through the POSIX lane's path. `startWindowsHostAcceleratorDaemon`, `hostAcceleratorDaemonPowerShellScript`
+  and its export, and the demo's `powerShellQuoteArg` import do not exist.
+- On Windows the stop calls `terminateDetachedPid`, and `hostDaemonProcessRunning` calls
+  `detachedProcessIdentity`. `hostDaemonIdentityMatches` splits into a POSIX matcher over the `ps` output and
+  `hostDaemonIdentityMatchesWindows :: FilePath -> DetachedProcessIdentity -> Bool`. The Windows matcher compares
+  the normalised, case-insensitive executable path, and the command line through the existing four-spelling rule
+  over `hostAcceleratorDaemonArgs`. `Commands.hs` does not import the `PowerShell` `HostTool` constructor.
+- `Commands.hs` carries none of the four `"-Command"` literals of the hidden launch script, the `Stop-Process` call
+  and the two `Get-CimInstance` probes. The ledger-tracked list of the interpreter-token guard that
+  [Sprint 25.25](phase-25-documentation-reconciliation.md) adds to `EffectSpec` loses its one entry, `Commands.hs`,
+  and the [legacy ledger](legacy_tracking_for_deletion.md) row for the hand-built PowerShell script text is deleted,
+  both in this same change.
+
+#### Validation
+
+The sprint closes when these cases exist and pass under `cabal test all` from `core/` and
+`cabal test hostbootstrap-demo-test` from `demo/` on the native Windows host-static gate of this phase's machine,
+which runs the Windows branch:
+
+- `DetachedSpec` "a detached child inherits no launcher handle". The test opens a pipe whose write end is
+  inheritable (on Windows a `SECURITY_ATTRIBUTES` with `bInheritHandle = TRUE`, on POSIX an fd without
+  `FD_CLOEXEC`) and launches the linger child. After the test closes its own write end, the read end reaches
+  EOF within 5 seconds while the child's sink keeps growing.
+- `DetachedSpec` "a detached child's identity names its executable and arguments, and a terminated pid has
+  none". On Windows, `detachedProcessIdentity` of the linger child's pid is `Right (Just i)`. Its
+  `dpiExecutable` equals the launch executable under case-insensitive normalisation, and its `dpiCommandLine`
+  contains every launch argument. After `terminateDetachedPid` returns `Right ()`, the probe returns
+  `Right Nothing`. On POSIX both operations return `Left`.
+- `CommandsSpec` "host daemon teardown requires executable identity before a forced stop" splits by platform.
+  Its Windows rows, rewritten over `DetachedProcessIdentity` for `hostDaemonIdentityMatchesWindows`, are:
+  matching executable and command line in both the upper-case and the per-argument-quoted spellings gives
+  `True`; a `project up` command line gives `False`; `notepad.exe` gives `False`; the impostor executable
+  `C:\other\impostor.exe` with a matching command line gives `False`.
+- `EffectSpec`'s interpreter-token guard passes with its ledger-tracked list empty, which holds only when
+  `Commands.hs` carries no `"-Command"` literal.
+
+Sprint 28.5's live matrix confirms the live launch, readiness, and stop on this same machine, in a sprint of its own
+because a live confirmation never shares a sprint with the change it confirms (§ G).
+
+#### Remaining Work
+
+Not started. Every deliverable turns on the `#if defined(mingw32_HOST_OS)` branch of
+`core/hostbootstrap-core/src/HostBootstrap/Detached.hs`: the `CreateProcessW` launch with its
+`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, the `OpenProcess`, `GetExitCodeProcess`, `QueryFullProcessImageNameW` and
+`NtQueryInformationProcess` probe, and the `TerminateProcess` stop. Only a machine with a Windows GHC and the `Win32`
+package can type-check that code, let alone run it, and the sprint's own validation names the native Windows
+host-static gate, which this phase's machine runs. The demo half cannot land first either: routing the Windows lane
+through `withDetachedChild` and deleting `startWindowsHostAcceleratorDaemon` would leave the Windows lane with no
+working launch until the core branch exists, and `hostDaemonIdentityMatchesWindows` takes the core
+`DetachedProcessIdentity`. No core or demo source has been changed for this sprint. The core branch, `DetachedSpec`
+and the demo rewrite land as one change; because the core branch edits a path that Done deferred phases cover, that
+change also owes the evidence-expiry bookkeeping § C describes.
+
+- `Detached.hs`: add the Windows `CreateProcessW` branch of `withDetachedChild` with the handle list above.
+  Add `DetachedProcessIdentity`, `detachedProcessIdentity`, and `terminateDetachedPid`, and rewrite the two
+  Haddocks. Add the two `DetachedSpec` cases above.
+- `Commands.hs`: route the Windows lane through `hostAcceleratorDaemonLaunch` and `withDetachedChild`. Replace the
+  `Stop-Process` and `Get-CimInstance` calls with `terminateDetachedPid` and `detachedProcessIdentity`, and split
+  `hostDaemonIdentityMatches` as above. Delete `startWindowsHostAcceleratorDaemon`,
+  `hostAcceleratorDaemonPowerShellScript` and its export (the `Commands.hs` export list and the `CommandsSpec`
+  import), the `PowerShell` import, and the `powerShellQuoteArg` import.
+- `CommandsSpec.hs`: delete "the Windows host daemon launches hidden and tracks its pid" and the case
+  [Sprint 24.43](phase-24-worked-demo.md) adds that the Windows launch script carries each element of
+  `hostAcceleratorDaemonArgs` quoted by `powerShellQuoteArg`. Rewrite the Windows identity rows (including the two
+  [Sprint 24.43](phase-24-worked-demo.md) adds) over `DetachedProcessIdentity`. A one-line-output row cannot be
+  represented and is dropped.
+- `EffectSpec.hs`: remove the ledger-tracked entry for `Commands.hs` from the interpreter-token guard, and delete the
+  ledger row for the hand-built PowerShell script text, in the same change that clears the four `"-Command"` literals.
+- Open finding, found 2026-12-17 by an independent read of the host accelerator daemon launch and not verifiable without
+  a Windows host: the Windows launch abort decides whether the daemon is tracked from the pid file's existence alone, so a
+  launch killed between the process start and the pid write releases the claim while a daemon may still run. The Windows
+  branch this sprint writes replaces that launch, so the finding is settled here. Read the new abort path against it on
+  this machine, then either show with a case that a launch aborted in that window ends the daemon it started or keeps the
+  claim, or record the observation that shows the sealed launch's abort, which holds the child it spawned, already does.
+
+### Sprint 28.13: The demo module hands no interpreter an argument vector, and core carries no PowerShell quoter [Planned]
+
+**Status**: Planned
+**Implementation**: `demo/test/CommandsSpec.hs`,
+`core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Effect.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`
+**Production modules**: `HostBootstrap.Effect`, `HostBootstrap.Effect.Quote` (2; cap 3)
+**Sprint budget**: no new named contract; deletions only in production Haskell.
+**Substrates**: windows
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
+
+#### Objective
+
+This sprint closes after [Sprint 24.52](phase-24-worked-demo.md), [Sprint 24.53](phase-24-worked-demo.md), and
+Sprint 28.12 have rewritten every interpreter call site in `HostBootstrapDemo.Commands`, and after Sprint 3.8 removes
+`HostBootstrap.Effect.Interpreter`'s PowerShell reframing of `wsl.exe`. It lands the whole-module guard that keeps
+interpreter argument vectors out of the demo module, and it deletes the core PowerShell quoter, which by then has no
+consumer.
+
+The guard reads `src/HostBootstrapDemo/Commands.hs` with comments removed and splits it into Haskell lexemes,
+each string literal one token (the rule core's `SourceGuard.haskellTokens` applies, through Prelude `lex`). It
+fails on two kinds of token:
+
+- a string literal whose whole content is one of `bash`, `/bin/bash`, `sh`, `/bin/sh`, `-lc`, `-ec`,
+  `-Command`, `-EncodedCommand`, `powershell`, `powershell.exe`, or `pwsh`;
+- the identifier `PowerShell` or `demoGuestShellArgs`.
+
+Because matching is whole-token, an interpreter word inside a larger literal does not match. That scoping is
+deliberate. `acceleratorDaemonManifest`'s `command: ["/bin/sh", "-c"]` line and its `kubectl get pod`
+restart-count `args` are lines of a Kubernetes manifest literal, which the project container's own `/bin/sh` runs.
+They mirror the container `command` in `demo/chart/templates/deployment.yaml`, through which
+[Sprint 24.37](phase-24-worked-demo.md) reads the restart count. They are not an argument vector the demo hands the
+runner, the lift, or a guest route, and this guard does not cover them. The guard's claim is limited to argument
+vectors.
+
+#### Deliverables
+
+- `CommandsSpec` carries the pure predicate `interpreterArgvTokens :: String -> [String]`, which returns the
+  matched tokens of the rule above, and a whole-file case requiring `interpreterArgvTokens` of `Commands.hs` to be
+  `[]`.
+- `powerShellQuoteArg` is deleted from `HostBootstrap.Effect.Quote` (its definition and export), and from
+  `HostBootstrap.Effect`'s re-export (Effect.hs export list) and import (the `HostBootstrap.Effect.Quote`
+  import line).
+- `EffectSpec` lists `powerShellQuoteArg` in `retiredQuoterSpellings`. The case "the PowerShell quoter has
+  exactly one definition site" and the per-character `powerShellQuoteArg` cases that Sprint 3.6 adds are deleted.
+  The PowerShell-quoter guard that [Sprint 24.43](phase-24-worked-demo.md) widens drops its `Quote.hs` exemption.
+
+#### Validation
+
+The sprint closes when these cases exist and pass in `cabal test hostbootstrap-demo-test` from `demo/` and
+`cabal test all` from `core/`, followed by the host-static gate, all natively on the Windows gate host:
+
+- `interpreterArgvTokens` reports `bash` and `-lc` for the fixture `RawCmd "bash" ["-lc", "x"]`, and reports
+  `PowerShell` and `-Command` for `runTool cfg PowerShell ["-NoProfile", "-Command", "Stop-Process"]`.
+- `interpreterArgvTokens` reports nothing for the manifest fixture
+  `"          command: [\"/bin/sh\", \"-c\"]"` or for the comment `-- RawCmd "bash" ["-lc", "x"]`.
+- The whole-file case over `Commands.hs` reports nothing.
+- `EffectSpec` "no module carries a quoter of its own" passes with `powerShellQuoteArg` in
+  `retiredQuoterSpellings`, and "the PowerShell quoter has exactly one definition site" does not exist.
+
+#### Remaining Work
+
+Progress 2026-12-08: `interpreterArgvTokens` and its fixture cases (the plan's four, plus a block-comment row) exist in
+`demo/test/CommandsSpec.hs` as the case "interpreterArgvTokens reports an interpreter handed an argument vector and
+nothing else", over the lexical helper in `demo/test/SourceGuard.hs`; the demo suite passes 325 of 325. The whole-file
+case, the `Quote.hs`/`Effect.hs` deletion and the `EffectSpec.hs` edits below stay open because they depend on Sprint
+28.12: `Commands.hs` still carries the `PowerShell` identifier and the `-Command` literals of the hidden Windows launch,
+stop and identity scan, so a whole-file case would fail now, and `powerShellQuoteArg` still has those consumers. No core
+source was changed.
+
+- `CommandsSpec.hs`: add the whole-file case above, requiring `interpreterArgvTokens` of `Commands.hs` to be `[]`.
+- `Quote.hs` and `Effect.hs`: delete `powerShellQuoteArg`, its export, its re-export, and its import.
+- [Legacy ledger](legacy_tracking_for_deletion.md): delete the row for the core PowerShell quoter in the same change.
+- `EffectSpec.hs`: delete "the PowerShell quoter has exactly one definition site" and the per-character
+  `powerShellQuoteArg` cases Sprint 3.6 adds. Add `powerShellQuoteArg` to `retiredQuoterSpellings`, and drop the
+  `Quote.hs` exemption from the PowerShell-quoter guard.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
@@ -1181,18 +1538,40 @@ launched through the WMI durable runner, followed by the terminal ownership and 
 and `wsl.exe --shutdown` after verified wall restoration ; pass ;
 covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 
+The row below records the native Windows host static gate of 2026-10-22. It establishes only its own run, against the
+covered source its digest names, and not the current tree.
+
+**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
+10.0.26300.9457, AMD Ryzen 7 5700G, 63.87 GiB, GHC 9.12.4, Cabal 3.16.1.0,
+Poetry 2.4.1, repository-venv Python 3.14.7 ; `cabal build all` from `core/`,
+`cabal test all --test-show-details=direct --test-options=--hide-successes` from both
+`core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+
 ## Remaining Work
 
 - Sprint 28.5: run and record the demo daemon's kill-and-restart on the Win32 kernel (daemon kill and
   operation-holder kill, each resolved through supported commands), re-run the declared gate against the tree
-  carrying Sprints 6.5, 7.9, 16.61, 24.43, 28.7, and 28.8 while recording each generation's four distinct loopback
-  ports.
+  carrying Sprints 6.5, 7.9, 16.61, 24.43, 28.7, 28.8, 28.11, 28.12, and 28.13 while recording each generation's four
+  distinct loopback ports.
 - Sprint 28.7: confirm the single WSL2 `copy-source` route on Sprint 28.5's native Windows matrix.
 - Sprint 28.8: integrate the original WSL disk-cap native acceptance case, with its live confirmation
   included in Sprint 28.5's final Windows gate.
 
 
 - Sprint 28.9: Record the real platform campaign and reconcile the complete routed journey roster.
+- Sprint 28.10: once Sprints 28.7, 28.8, and 28.11 to 28.13 have landed, run `cabal build all` from `core/` and the
+  complete host static gate (§ JJ) natively on the Windows gate host at its default limits, build and run the
+  standalone documentation and structural quality tools natively on Windows 11, review the Microsoft Defender
+  quarantine of the generated test program in Windows Security, and record each dated result with the covers digest
+  measured before and after.
+- Sprint 28.11: write the protected owner-only DACL on installed signing seeds and the refusal of a retained seed with a
+  wider DACL, with their two Windows cases, and build and run them natively on this machine.
+- Sprint 28.12: write the Windows branch of the sealed detached launch, with pid-addressed identity and termination, route
+  the demo's Windows lane through it with no PowerShell text, and settle the Windows launch-abort finding against it.
+- Sprint 28.13: land the whole-module guard that keeps interpreter argument vectors out of the demo's command module and
+  delete the core PowerShell quoter, once Sprint 28.12 has rewritten the last interpreter call site.
 
 ## Documentation Requirements
 
@@ -1204,7 +1583,11 @@ covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
 - `documents/engineering/wsl2.md` — the provider, the wall, and the restore ordering.
 - `documents/engineering/durable_windows_runs.md` — why a long gate must leave the harness process tree.
 - `documents/engineering/accelerator_daemon.md` — the CUDA-on-Windows worker and its placement.
+- `documents/engineering/code_check_doctrine.md` — the standalone documentation and structural tools this phase runs
+  natively on Windows 11.
 
 **Cross-references to verify:**
 - `CLAUDE.md` and `AGENTS.md` state the durable-run requirement for assistants on Windows.
+- `CLAUDE.md` and `AGENTS.md` cite this phase for the recorded native Windows run durations that size a per-command
+  timeout (Sprint 28.10).
 - `documents/operations/demo_runbook.md` — the Windows sequence.

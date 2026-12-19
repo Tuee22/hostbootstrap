@@ -1215,6 +1215,28 @@ For recovery, the bound snapshot determines the complete resource membership. Th
 fold verifies every canonical member against that snapshot and its store key. It hashes the
 domain, plan digest, and member bytes ordered by frame and resource. An empty set still binds to
 one plan. A stored digest-only snapshot cannot supply membership.
+Steps with reverse work and no independent resource record can declare that distinction in the plan.
+Snapshot version 12 binds the declaration to the step and retains its reverse adapter and projected
+members. Plans using the default membership rule emit version 11. Versions 10 and 11 require an own
+member for every reverse-managed step. The verifier checks both the presence of every declared member
+and the absence of unexpected records under every supported version.
+The installed revision continues in its retained encoding when its authored steps reproduce the
+exact recorded digest and bytes. After teardown, the unbound Production profile reads any retained
+digest before constructing the plan, and binding checks the immutable snapshot again. An empty
+Production snapshot slot uses the declared encoding. The root selects the format for projected
+child plans. A receiver admits the exact signed digest under the corresponding encoding before it
+acquires any authority.
+Version 13 also lets the provider and its source-share step declare the native reverse adapter
+while keeping their callbacks for the ordinary walk. The source-share step's declared projected
+operations use the same adapter. Earlier versions reproduce the ordinary callback identities.
+Native Production migration reverse checks the Incus provider, share and alias against the
+same source snapshot, root frame, and provider generation. The child batches settle first.
+Down retains the share and alias after the provider stop has a closed journal. Destroy settles
+their exact predecessors only after the provider has a verified release record.
+Before removing a recorded exposure relay, the recovered Kind adapter checks the cluster claim and
+compares the cluster label inventory with an exact-name lookup of each declared node. A present
+node must appear in both observations and match its retained container ID. The same fenced protected
+entry verifies relay absence and then releases the retained nodes.
 The same protected entry compares each member's disposition with the newest committed
 ownership outcome for its journal operation. An operation without a committed outcome still
 needs recovery to determine what its interrupted effect did. Recovered teardown records the

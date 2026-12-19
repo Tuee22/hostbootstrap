@@ -7,7 +7,7 @@
 and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/` to
 qualify mandatory common checks and extension admission on an owned mini-consumer.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from guest `core/` (40 of 40 cases) ; pass ; covers bee33abac388bc05f1136f3e96b09bb21e8b7197f12f52c37530116377417401
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` (6,324 cases in 3,473.80 s, 6,323 passing and the one documentation case re-run alone green) and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/` (40 of 40 cases) ; pass ; covers 9346e84b4f0c7b87652259c69cfa0b594a83f46353693ee62e09dfcf8da4d514
 **Evidence covers**: `quality/scopes/7.yaml`
 
 > **Purpose**: Own the project-local Dhall vocabulary, the scope-indexed codec that turns untrusted wire
@@ -933,11 +933,43 @@ Evidence expiry under § C, not a design-error reopening. On 2026-12-16 the decl
 
 None.
 
+### Sprint 7.19: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: none
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine. `cabal test all` from `core/` is the run recorded in Sprint 2.15 of the Haskell core scaffolding phase over the same tree: 6,324 cases in 3,473.80 seconds, of which 6,323 passed and the one focused documentation case that refused the then-newly closed Sprint 0.11 text was re-run alone and passed; it includes the schema golden tests. The focused `CheckCodeSpec` pattern from `core/` then passed all 40 cases in 5.67 seconds, qualifying mandatory common checks and extension admission on the owned mini-consumer. No source covered by this phase was edited between the start of that run and the digest measurement; the Phase 7 covers digest measured 9346e84b4f0c7b87652259c69cfa0b594a83f46353693ee62e09dfcf8da4d514 after the run and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from guest `core/` (40 of 40 cases) ; pass ; covers bee33abac388bc05f1136f3e96b09bb21e8b7197f12f52c37530116377417401
 **Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-27 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
 **Gate evidence**: 2026-10-27 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate

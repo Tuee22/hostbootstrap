@@ -1110,6 +1110,43 @@ of running one closes another.
 Splitting confirmation into terminal per-substrate phases keeps every building phase closable on the
 baseline, and keeps the confirmation obligation explicit instead of dropping it.
 
+### A phase's gate needs one machine, so changing machines happens between phases
+
+Terminal per-substrate phases are not enough if a terminal phase's own gate spans machines. A terminal phase
+whose gate is the host static gate on four gate hosts — macOS, arm64 Linux, x86_64 Linux, and Windows — cannot be
+closed by any single machine: its evidence has to be gathered one machine at a time on the machines the substrate
+phases already use, and each session collects results for a phase other than the one it was convened for. Two
+costs follow. A phase stays open for want of a machine the session does not have. And the work of a lower phase
+that only a particular machine can build or run — a Windows-only branch of a process launcher, a Windows
+access-control list on a key file — sits in a baseline phase that cannot honestly close on the machine it is
+developed on.
+
+The decision is that a phase's gate requires at most one gate hardware set: an Apple Silicon Mac, an x86_64
+Linux machine with an NVIDIA GPU, or an x86_64 Windows machine with an NVIDIA GPU (§ II). The acceptance phase of
+each machine owns everything that machine produces: its substrate acceptance, the gate-host runs its machine
+presents, and the native base publication of its architecture. The portability claim is carried by three
+acceptance gates holding against the same covered source, not by a phase of its own. A sprint that would need a second
+machine is split at the machine boundary: the part the phase's own machine can build and test closes there,
+and the live confirmation, with any code only the other hardware can build or exercise, becomes a sprint of
+the acceptance phase that declares that hardware. The cost of changing machines is a person physically
+changing machines, which is the most expensive step in the plan, so the plan pays it between phases and never
+inside one.
+
+Rejected: a dedicated cross-family phase. It gives the portability claim one owner, but its gate needs every
+machine, which is the shape of the previous entry's four-lane phase with machines in place of providers.
+Rejected also: letting a baseline phase name the machines it prefers. A baseline gate that needs a second
+machine either never closes or closes on a claim its own machine cannot reproduce.
+
+A consequence is stated here so it is not mistaken for a defect. The standards file is a fixed input of every
+deferred phase's covers digest, so a doctrine revision expires the recorded evidence of every `Done` deferred
+phase and reopens each for one re-run of its own gate on one machine. That is the price of evidence that names
+the tree it tested.
+
+*Absence guard:* mechanical. `checkSubstrateBudget` counts the non-baseline substrates over a phase's header and
+every sprint together and refuses a baseline header over an accelerator sprint, and `checkGateHardware` reads each
+header's gate and refuses one that names more than one gate hardware, or the wrong one for the phase's substrate.
+Phase 0's Sprint 0.11 landed both with fixtures.
+
 ### Sprints are budgeted because unbudgeted sprints absorb whole phases
 
 A sprint with no size limit becomes the place all remaining work accumulates: its remaining-work section

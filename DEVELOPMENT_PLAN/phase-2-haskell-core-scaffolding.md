@@ -14,10 +14,12 @@ Feed the merged census to `cabal run -v0 --offline hostbootstrap-source-quality 
 verify a fresh copy of the audited files with the copy as the root. Run the qualified READ001–READ010 checker using
 `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and
 `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json`
-from `quality/`. Cross-family confirmation belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md).
+from `quality/`. Cross-family confirmation belongs to the three acceptance phases (§ II), each on its own
+machine: the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.md), the
+[NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md), and the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal build all` and `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` (merged census on standard input, then again over a fresh copy of the audited files as the root) and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` on the desktop ; pass ; covers d97dccf3357ba27320b6097f3f46f5449a2da0ba09ac17d791bc73d8f9f4c77a
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` ; pass ; covers bb6b68c21ba7e98fe258b236d27559ca4b96b10a8b19678774b7eeaf6029eb03
 **Evidence covers**: `quality/scopes/2.yaml`
 
 > **Purpose**: Establish the `hostbootstrap-core` package, its pinned compiler, and the generic CLI
@@ -1064,11 +1066,57 @@ The declared gate was re-run over the final tree. In the dedicated x86_64 Ubuntu
 
 None.
 
+### Sprint 2.15: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: none
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the
+declared gate ran unchanged on this one machine, which also hosted unrelated projects' processes throughout. From `core/`, `cabal build all` and
+`cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` ran on a cold
+build directory (the soft open-file limit was the desktop's 524,288). The suite ran 6,324 cases in 3,473.80 seconds, and 6,323 passed. The one
+failure was the focused documentation case, which refused the newly closed Sprint 0.11 `Validation` because it quoted a fixture name
+that the validator's corpus does not hold; the name was reworded and that one case was re-run alone and passed (81.47 seconds), the remaining
+cases having run in the full sweep. From `quality/`, `cabal test --offline core-prefix-controls` passed (1 case, 58.65 seconds, including the
+dropped-command variant), `cabal build --offline -fsource-analysis --enable-tests all` built, and `source-inventory-controls` (3 cases) and
+`source-parser-controls` (50 cases) passed. The two inventories listed 1,163 audited files between them, and `verify` accepted that merged census
+as copied into the working tree and again as a fresh copy of exactly those files ("Verified 1163 copied inputs" both times). The readability checker
+exited 0 on the quality package and on the core package with no failed coverage and no outstanding Hard finding. The first readability run of the
+quality package had refused four Hard findings in this session's new gate-hardware check and fixtures; they were refactored into smaller bindings
+and the governance controls were re-run green (63 of 63) before this gate began.
+
+The Phase 2 covers digest measured bb6b68c21ba7e98fe258b236d27559ca4b96b10a8b19678774b7eeaf6029eb03 before the run and after it.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal build all` and `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` (merged census on standard input, then again over a fresh copy of the audited files as the root) and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` on the desktop ; pass ; covers d97dccf3357ba27320b6097f3f46f5449a2da0ba09ac17d791bc73d8f9f4c77a
 **Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
 **Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 **Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` ; pass ; covers a193eb92e58c588ff0d56e9665f5397fade9e2e7deba518c2d5a040b8404ae8e

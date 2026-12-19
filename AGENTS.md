@@ -106,12 +106,16 @@ consumer carries its own `demo/cabal.project`. The root also carries `docker/`, 
 1. Read the status table in [DEVELOPMENT_PLAN/README.md](DEVELOPMENT_PLAN/README.md). It is the sole
    cross-phase status authority; no other document's prose overrides it.
 2. Take the **lowest-numbered `Active` phase**. Phase numbers are the dependency order: a phase depends
-   only on lower-numbered phases, so the four acceptance phases (26 to 29) come last. Acceptance phases
+   only on lower-numbered phases, so the three acceptance phases (26 to 28) come last. Acceptance phases
    are terminal and none depends on another, so one whose hardware the session lacks stays `Active` and
-   the next is taken.
-3. Inside it, work the sprints in order — the `Active` sprint first, then each `Planned` one. A sprint
-   is one working session: § G caps it at roughly 400 lines of production Haskell across at most three
-   source modules, and a sprint that outgrows that is split rather than stretched.
+   the next is taken. A baseline phase whose `**Gate**` names a gate hardware the session lacks is worked
+   up to its gate: do its other work, leave the gate run to a session on that machine, and take the next
+   `Active` phase. A phase's gate needs at most one machine (`macos/arm`, `linux/cuda` or `windows/cuda`);
+   work that needs another machine belongs to that machine's acceptance phase.
+3. Inside it, work the sprints in order — the `Active` sprint first, then each `Planned` one, except that
+   a sprint whose own `#### Remaining Work` names sprints that must land first is worked after them. A
+   sprint is one working session: § G caps it at roughly 400 lines of production Haskell across at most
+   three source modules, and a sprint that outgrows that is split rather than stretched.
 4. Close a sprint by filling in its `#### Validation` with what actually ran, and setting its
    `#### Remaining Work` to `None.`
 5. Close the phase by re-running **its own declared `**Gate**`** — not a convenient subset — and
@@ -125,8 +129,10 @@ Two things that will bite otherwise:
   `**Evidence covers**` set contains it**, and `cabal test all` then fails through `DocValidatorSpec`.
   That is the validator working, not a regression. Set each such phase `Active` in the same change that
   edits the covered path, naming the sprint that owes the re-run in its `## Remaining Work`; § C calls
-  this evidence expiry, which is not a design-error reopening.
-- The acceptance phases (Apple Silicon, NVIDIA, Windows/WSL2, host portability) close **last**, once no
+  this evidence expiry, which is not a design-error reopening. The standards file,
+  `quality/profile.yaml` and `documents/documentation_standards.md` are fixed inputs of every phase's
+  digest, so editing one of them expires every `Done` deferred phase at once.
+- The acceptance phases (Apple Silicon, NVIDIA, Windows/WSL2) close **last**, once no
   lower phase carries open work, because each covers the host-portable tree and any earlier change
   re-owes their runs.
 
@@ -196,7 +202,7 @@ The Python legs finish in seconds; the Cabal legs take minutes. The 2026-10-22 n
 run took 1,244 seconds including test compilation. A 10-minute per-command tool timeout is therefore no
 safe margin: give each Cabal leg an explicit timeout at the tool's maximum, and treat a timeout as an
 unfinished run, not a passing or failing one. The dated durations are in
-[host-portability acceptance](DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md).
+[Windows and WSL2 acceptance](DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md).
 
 The gate is expected to *pass* natively on Windows, not merely to
 run: the project binary is built host-native on every substrate, so its sources and suites are

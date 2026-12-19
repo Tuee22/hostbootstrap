@@ -79,6 +79,7 @@ module HostBootstrap.Substrate.Provider.Backend (
 
     -- * Prepared backend calls
     runProviderProvisionCall,
+    runWsl2ProviderProvisionCall,
     runProviderReadyCall,
     RunningProviderDependency,
     withRunningProviderDependency,
@@ -96,6 +97,9 @@ module HostBootstrap.Substrate.Provider.Backend (
     RetainedProviderGeneration (..),
     runRetainedGenerationProviderStop,
     runRetainedGenerationProviderDelete,
+    runRetainedWsl2ProviderReach,
+    runRetainedWsl2ProviderStop,
+    runRetainedWsl2ProviderDelete,
     rootedProviderBackendSpec,
 
     -- * Provider-bound discovery and guest execution
@@ -105,7 +109,7 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, try)
-import Control.Monad (unless, when)
+import Control.Monad (join, unless, when)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT (ExceptT), runExceptT, throwE)
 import Crypto.Hash (Digest, SHA256, hash)
@@ -119,11 +123,24 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
+import HostBootstrap.Cluster.Budget (
+    BudgetError (InvalidProviderPackage),
+    ProviderKey (Wsl2ProviderKey),
+    admitProviderBudget,
+    prepareProviderWallCall,
+    providerWallEpoch,
+    validatedBudgetValue,
+    withExecutionProviderBudgetCapability,
+    withExecutionValidatedBudget,
+    withLiveProviderWall,
+    withStepProviderWallReservation,
+ )
+import HostBootstrap.Cluster.Cordon (ResourceBudget, budgetFromResources)
 import HostBootstrap.Context (ResourceEnvelope (ResourceEnvelope))
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Effect.Interpreter (interpretHostCommand)
 import HostBootstrap.Effect.Run (CapturedRun (capturedExit, capturedStderr, capturedStdout))
-import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand)
+import HostBootstrap.Effect.Vocabulary (EffectTarget (ToolTarget), HostCommand, HostEffect (ReleaseGlobalWslWall, RunHostCommand), commandTarget, hostCommand)
 import HostBootstrap.HostConfig (HostConfig (hcSubstrate), resolveMaybe)
 import HostBootstrap.HostTool (HostTool (Docker, Incus, Lima, Wsl), absExePath)
 import HostBootstrap.Lifecycle.Dependency.Internal (
@@ -146,6 +163,7 @@ import HostBootstrap.Lifecycle.Plan (ProjectPlan, RootProbeFamily (RootDockerPro
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
+    preparedGateFence,
     preparedGateOperation,
     preparedGatePlan,
  )
@@ -184,6 +202,7 @@ import HostBootstrap.Reconcile (
     resourceHandleKey,
     validateOwnershipReceipt,
  )
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
 import HostBootstrap.Step (AliasProbeDescription (AliasProbeDescription), ProviderProbeDescription (..), ShareProbeDescription (..))
 import HostBootstrap.Substrate (HostFrame (WindowsFrame), SubstrateName (AppleSilicon, LinuxCpu), substrateFrame, substrateName)
 import HostBootstrap.Substrate.Provider (
@@ -194,6 +213,7 @@ import HostBootstrap.Substrate.Provider (
     foldExistsProbe,
     hpsGuestPath,
     hpsHostPath,
+    planProviderDelete,
     providerExistsProbe,
     providerKind,
     providerLiftContext,
@@ -296,6 +316,7 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     providerShareCallDigest,
     providerShareGuestPath,
     providerShareHostPath,
+    withPreparedProviderProvisionParts,
     withProviderPhaseAdvance,
  )
 import HostBootstrap.Substrate.Provider.Report (
@@ -319,6 +340,9 @@ import HostBootstrap.Substrate.Provider.Resume (
         RecordNotAClaimedObject
     ),
  )
+import HostBootstrap.Teardown (PreDescentStep, preDescentStepJournalKey, preDescentStepKey)
+import HostBootstrap.Wsl2 (wslShutdownArgs)
+import qualified HostBootstrap.Wsl2.GlobalWall.Windows as WslWall
 import System.Directory (
     Permissions (readable, searchable, writable),
     canonicalizePath,
@@ -1162,6 +1186,57 @@ runProviderProvisionCall backend prepared = case backend of
         ProviderProvisionCallResult <$> runLimaProvision cfg spec binding
   where
     binding = preparedProviderProvisionBinding prepared
+
+{- | Provision WSL with its global wall inside the native owner transaction.
+The budget and gate are projections of this provision and the closed WSL
+backend, so the caller supplies neither a wall body nor a separate gate.
+-}
+runWsl2ProviderProvisionCall ::
+    StrongProviderBackend backendId ->
+    PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion ->
+    IO (Either ReconcileError (ProviderProvisionCallResult scope planId backendId providerId operationKey callDigest attempt journalVersion))
+runWsl2ProviderProvisionCall backend prepared = case backend of
+    StrongLimaBackend _ cfg spec@(LimaBackendSpec provider envelope _ _)
+        | providerKind provider == ProviderWsl2 ->
+            case Bifunctor.first budgetFailure (budgetFromResources envelope) of
+                Left failure -> pure (Left failure)
+                Right expected -> withPreparedProviderProvisionParts authority prepared $ \execution planned gate operation preconditions -> do
+                    let applyWall call =
+                            asWallFault $
+                                fmap join $
+                                    WslWall.withWslProviderWallSettlement
+                                        authority
+                                        owner
+                                        expected
+                                        call
+                                        gate
+                                        operation
+                                        preconditions
+                                        (WslWall.applyCurrentUserGlobalWallObserved authority)
+                                        observedEpoch
+                        admitted = join $ withExecutionValidatedBudget execution $ \validated -> do
+                            unless (validatedBudgetValue validated == expected) $
+                                Left (InvalidProviderPackage "the WSL backend has a different budget than the prepared provider node")
+                            withExecutionProviderBudgetCapability execution planned Wsl2ProviderKey $ \capability ->
+                                join $ admitProviderBudget validated capability $ \wall _ ->
+                                    join $ withStepProviderWallReservation execution planned wall gate $ \reservation ->
+                                        applyWall <$> prepareProviderWallCall (providerVmId provider) wall reservation
+                    case Bifunctor.first budgetFailure admitted of
+                        Left failure -> pure (Left failure)
+                        Right acquire -> do
+                            outcome <- withOwnedGuestVm spec owner (GuestVm.provisionOwnedWsl2GuestVm authority acquire cfg)
+                            pure (Right (ProviderProvisionCallResult (provisionObservation binding outcome)))
+    _ -> pure (Left (invalidBackend "WSL2" "the provision did not select a WSL2 backend"))
+  where
+    authority = ProviderStartProjectionAuthority
+    binding = preparedProviderProvisionBinding prepared
+    owner = preparedProviderBindingOwner binding
+    budgetFailure detail = Failure (FailureDetail "admit WSL provider wall" (Text.pack (show detail)) DoNotRetry)
+    observedEpoch live =
+        withLiveProviderWall
+            live
+            (\_ _ -> Left (invalidBackend "WSL2" "the wall did not settle a WSL2 lease"))
+            (\wall _lease _ -> Right (providerWallEpoch wall))
 
 {- | What one provisioning transaction means, as a total function of its answer.
 
@@ -2431,6 +2506,84 @@ runRetainedGeneration action backend (RetainedProviderGeneration plan operation 
             Right converged -> converged
             Left fault -> Left (retainedProviderFault action (Text.pack name) fault)
     _ -> pure (Left (Unsupported (UnsupportedDetail action "the backend has no recovered provider reverse adapter")))
+
+{- | Make the exact retained WSL registration reachable under the prepared
+pre-descent operation. The root's wall adapter supplies the observed epoch.
+-}
+runRetainedWsl2ProviderReach ::
+    ProviderStartProjectionAuthority ->
+    StrongProviderBackend backendId ->
+    RetainedProviderGeneration ->
+    PreDescentStep scope planId frame verb ->
+    PreparedGate ->
+    (Text -> ResourceBudget -> IO (Either ReconcileError Word64)) ->
+    IO (Either ReconcileError ())
+runRetainedWsl2ProviderReach authority@ProviderStartProjectionAuthority backend generation step gate apply
+    | preDescentStepKey step /= retainedGenerationResourceKey generation =
+        pure (Left (invalidBackend "WSL2" "the reachability step did not select this retained provider"))
+    | otherwise =
+        withRetainedWsl2Generation backend generation (preDescentStepJournalKey step) gate $ \cfg _ _ owner budget owned ->
+            awaitWsl (60 :: Int) (GuestVm.reachOwnedWsl2GuestVm authority (asWallFault (apply owner budget)) cfg owned)
+  where
+    awaitWsl remaining readReady = do
+        result <- readReady
+        case result of
+            Right (ReadyStarted _) -> pure (Right ())
+            Right (ReadyAlready _) -> pure (Right ())
+            Right (ReadyNotAnswering reason)
+                | remaining > 1, Right delay <- seconds 1 -> providerBackendWait delay >> awaitWsl (remaining - 1) readReady
+                | otherwise -> pure (Left (ProviderOwnershipReport (ProviderCommandUnrun reason)))
+            Left failure -> pure (Left failure)
+
+runRetainedWsl2ProviderStop ::
+    ProviderStartProjectionAuthority ->
+    StrongProviderBackend backendId ->
+    RetainedProviderGeneration ->
+    PreparedGate ->
+    IO (Either ReconcileError ())
+runRetainedWsl2ProviderStop authority@ProviderStartProjectionAuthority backend generation gate =
+    withRetainedWsl2Generation backend generation (retainedGenerationResourceKey generation) gate $ \cfg _ _ owner budget owned ->
+        GuestVm.stopOwnedWsl2GuestVm authority (asWallFault (WslWall.restoreCurrentUserWslProviderWall authority owner budget gate)) cfg owned
+
+runRetainedWsl2ProviderDelete ::
+    ProviderStartProjectionAuthority ->
+    StrongProviderBackend backendId ->
+    RetainedProviderGeneration ->
+    PreparedGate ->
+    IO (Either ReconcileError ())
+runRetainedWsl2ProviderDelete authority@ProviderStartProjectionAuthority backend generation gate =
+    withRetainedWsl2Generation backend generation (retainedGenerationResourceKey generation) gate $ \cfg provider envelope owner budget owned ->
+        case planProviderDelete provider envelope of
+            Right [RunHostCommand command, ReleaseGlobalWslWall _, RunHostCommand shutdown]
+                | commandTarget command == ToolTarget Wsl
+                , shutdown == hostCommand Wsl wslShutdownArgs
+                , command /= shutdown ->
+                    GuestVm.deleteOwnedWsl2GuestVm authority command (asWallFault (WslWall.restoreCurrentUserWslProviderWall authority owner budget gate)) cfg owned
+            Left failure -> pure (Left (ProviderOwnershipReport (ProviderCommandUnrun (Text.pack (show failure)))))
+            _ -> pure (Left (ProviderOwnershipReport (ProviderCommandUnrun "the WSL provider did not render its guarded unregister command")))
+
+withRetainedWsl2Generation ::
+    StrongProviderBackend backendId ->
+    RetainedProviderGeneration ->
+    Text ->
+    PreparedGate ->
+    (HostConfig -> SubstrateProvider -> ResourceEnvelope -> Text -> ResourceBudget -> GuestVm.OwnedGuestVm -> IO (Either ProviderOwnershipFault ())) ->
+    IO (Either ReconcileError ())
+withRetainedWsl2Generation backend (RetainedProviderGeneration plan operation generation) expectedOperation gate run
+    | preparedGatePlan gate /= plan || preparedGateOperation gate /= expectedOperation || generation == 0 || preparedGateFence gate == 0 =
+        pure (Left (invalidBackend "WSL2" "the reverse gate did not prepare this retained provider operation"))
+    | otherwise = case backend of
+        StrongLimaBackend binding cfg spec@(LimaBackendSpec provider envelope _ _)
+            | providerKind provider == ProviderWsl2 -> case budgetFromResources envelope of
+                Left failure -> pure (Left (invalidBackend "WSL2" (Text.pack (show failure))))
+                Right budget -> do
+                    let owner = providerOriginOwner (ProviderOriginBinding binding plan operation generation)
+                    outcome <- withOwnedGuestVm spec owner (run cfg provider envelope owner budget)
+                    pure (Bifunctor.first (retainedProviderFault "reverse retained WSL provider" operation) outcome)
+        _ -> pure (Left (invalidBackend "WSL2" "the retained operation did not select a WSL2 backend"))
+
+asWallFault :: IO (Either ReconcileError value) -> IO (Either ProviderOwnershipFault value)
+asWallFault = fmap (Bifunctor.first (ProviderOwnershipReport . ProviderCommandUnrun . Text.pack . show))
 
 retainedProviderFault :: Text -> Text -> ProviderOwnershipFault -> ReconcileError
 retainedProviderFault operation key fault = case ownedRefusal operation key fault of

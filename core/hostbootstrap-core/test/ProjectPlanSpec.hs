@@ -117,8 +117,12 @@ import HostBootstrap.Lifecycle.Mode (
     productionRootUnboundLease,
     recoveredProductionProfileCanonicalBytes,
     recoveredProductionProfileConfigDigest,
+    recoveredProductionProfileEpoch,
     recoveredProductionProfilePlanDigest,
+    recoveredProductionProfileProjectName,
     recoveredProductionProfileSpecDigest,
+    recoveredProductionProfileStoreIdentity,
+    recoveredProjectUpCandidateDiffers,
     unboundRunLeaseRunText,
     verifyPlanSnapshot,
     withHarnessLifecycleProfile,
@@ -284,6 +288,7 @@ import HostBootstrap.Step (
     StepObservation (StepChanged, StepUnchanged),
     StepPlan,
     StepPlanError (..),
+    TeardownOutcome (TeardownReleased),
     WorkloadDigest (..),
     WorkloadKey (..),
     buildImageStep,
@@ -324,8 +329,11 @@ import HostBootstrap.Step (
     providerResourceAtImmediateChild,
     recoveryObserverIdentity,
     recoveryObserverRevision,
+    reversedBy,
     stepPlanSteps,
     stepProviderProbeDescriptions,
+    withNativeProviderReverse,
+    withoutOwnResourceRecord,
  )
 import HostBootstrap.Substrate (Arch (Amd64, Arm64), Substrate (Substrate), SubstrateName (AppleSilicon, LinuxCpu, WindowsCpu))
 import HostBootstrap.Substrate.Provider (HostPathShare (HostPathShare), ProviderKind (ProviderLima), VMHandles (VMHandles), selectProviderKind)
@@ -3089,6 +3097,32 @@ tests =
                 assertBool
                     "the projected-operation collection lacked its explicit count"
                     (framedCount "projected-operations" 1 `ByteString.isInfixOf` bytes)
+        , testCase "explicit resource membership preserves the reverse adapter and projected members" $
+            withFoundation $ \_codec profile root config -> do
+                let withoutOwnRecord =
+                        expectStepPlan (map withoutOwnResourceRecord (NonEmpty.toList (stepPlanSteps projectedOperationPlan)))
+                    admit snapshot =
+                        expectRight $
+                            TestLifecyclePlan.admitPersistedCanonicalPlanSnapshotKernel
+                                (stablePlanSnapshotSpecDigest snapshot)
+                                (stablePlanSnapshotDigest snapshot)
+                                (Just (stablePlanSnapshotConfigDigest snapshot))
+                                (Just (stablePlanSnapshotBytes snapshot))
+                ordinary <- snapshotFor profile root config projectedOperationPlan
+                declared <- snapshotFor profile root config withoutOwnRecord
+                stablePlanSnapshotFormatVersion ordinary @?= 11
+                stablePlanSnapshotFormatVersion declared @?= 12
+                assertBool "membership is bound by the snapshot digest" (stablePlanSnapshotDigest ordinary /= stablePlanSnapshotDigest declared)
+                old <- admit ordinary
+                new <- admit declared
+                TestLifecyclePlan.canonicalPlanResourceMembersKernel old
+                    @?= Right [("host", "core:context-init"), ("host", "core:context-init/relation")]
+                TestLifecyclePlan.canonicalPlanResourceMembersKernel new
+                    @?= Right [("host", "core:context-init/relation")]
+                let reverseFrames = Right [("host", ["core:context-init", "core:context-init/relation"], "project-managed", 1)]
+                TestLifecyclePlan.canonicalPlanRecoveryFramesKernel old @?= reverseFrames
+                TestLifecyclePlan.canonicalPlanRecoveryFramesKernel new @?= reverseFrames
+        , testCase "native provider reverse binds only the provider and its contained operations" assertNativeProviderReverseEncoding
         , testCase "projected stable operation keys are snapshot material" $
             withFoundation $ \_codec profile root config -> do
                 ordinary <- snapshotFor profile root config singletonPlan
@@ -3699,6 +3733,7 @@ recoveredProductionProjectPlanCases =
                         stablePlanSnapshotDigest snapshot
                             @?= recoveredProductionProfilePlanDigest profile
                 (_, other) -> assertFailure ("expected exact recovered plan, observed " <> show other)
+    , testCase "an installed membership encoding continues through root and child admission" assertRetainedMembershipEncoding
     , testCase "the recovered inputs yield the exact specification at the recovered index" $
         withRecoveredProjectPlanCandidateFixture
             singletonPlan
@@ -11219,6 +11254,80 @@ recoveredSnapshot ::
         Fixture.ProjectConfig ->
     StablePlanSnapshot
 recoveredSnapshot = renderSnapshot
+
+assertRetainedMembershipEncoding :: IO ()
+assertRetainedMembershipEncoding =
+    withRecoveredProjectPlanCandidateFixture declared fixtureServiceRegistry $ \_store _project profile root verified bound binding candidateSpec candidateConfig -> do
+        let project = recoveredProductionProfileProjectName profile
+            store = recoveredProductionProfileStoreIdentity profile
+            epoch = recoveredProductionProfileEpoch profile
+            expected = recoveredProductionProfilePlanDigest profile
+            codec = finalizedProjectCodec candidateSpec
+        drafts <- expectRight (projectPlanDrafts candidateSpec root candidateConfig)
+        recoveredProjectUpCandidateDiffers profile candidateConfig drafts @?= Right False
+        freshAdmission <- expectRight $
+            TestLifecyclePlan.withProspectiveProjectPlanKernel "production" epoch project store candidateConfig drafts $ \plan _ _ ->
+                TestLifecyclePlan.withProjectedProjectPlanKernel plan "/guest" candidateConfig singletonPlan $ \child _ ->
+                    (renderSnapshot plan, renderSnapshot child)
+        (fresh, freshProjection) <- expectRight freshAdmission
+        stablePlanSnapshotFormatVersion fresh @?= 12
+        stablePlanSnapshotFormatVersion freshProjection @?= 12
+        let receive digest =
+                TestLifecyclePlan.withChildProjectPlanKernel "production" epoch project store digest candidateConfig drafts $ \plan _ ->
+                    renderSnapshot plan
+        oldChild <- expectRight (receive expected)
+        stablePlanSnapshotFormatVersion oldChild @?= 11
+        stablePlanSnapshotBytes oldChild @?= recoveredProductionProfileCanonicalBytes profile
+        receive (stablePlanSnapshotDigest fresh) @?= Right fresh
+        continuation <- expectRight $
+            withRecoveredProductionProjectPlanInputs profile root candidateSpec candidateConfig $ \_ config exactDrafts ->
+                withRecoveredProductionProjectPlan profile root verified bound binding config exactDrafts $ \plan ->
+                    TestLifecyclePlan.withProjectedProjectPlanKernel plan "/guest" config declared $ \child _ ->
+                        (renderSnapshot plan, renderSnapshot child)
+        projectedAdmission <- expectRight continuation
+        (retained, projected) <- expectRight projectedAdmission
+        stablePlanSnapshotBytes retained @?= recoveredProductionProfileCanonicalBytes profile
+        stablePlanSnapshotFormatVersion projected @?= 11
+        let changed = (validatedConfigValue candidateConfig){Fixture.dockerfile = "other.Dockerfile"}
+        changedResult <- withValidatedConfig codec changed $ \_wire config -> do
+            changedDrafts <- expectRight (projectPlanDrafts candidateSpec root config)
+            recoveredProjectUpCandidateDiffers profile config changedDrafts @?= Right True
+        expectRight changedResult
+  where
+    declared = expectStepPlan (map withoutOwnResourceRecord (NonEmpty.toList (stepPlanSteps singletonPlan)))
+
+assertNativeProviderReverseEncoding :: IO ()
+assertNativeProviderReverseEncoding =
+    withFoundation $ \_codec profile root config -> do
+        ordinary <- snapshotFor profile root config (expectStepPlan ordered)
+        withAdmittedProjectPlan profile root config (expectStepPlan (map withNativeProviderReverse ordered)) $ \plan -> do
+            let native = renderSnapshot plan
+                snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
+                expected = stablePlanSnapshotDigest ordinary
+                bytes = stablePlanSnapshotBytes native
+                oldVersion = ByteString.take 18 bytes <> encodedWord64 12 <> ByteString.drop 26 bytes
+                oldDigest = stablePlanSnapshotSpecDigest native <> ":" <> sha256Text oldVersion
+            stablePlanSnapshotFormatVersion native @?= 13
+            assertBool "the same work reproduces its installed digest" (TestLifecyclePlan.projectPlanMatchesRecordedDigestKernel expected plan)
+            TestLifecyclePlan.canonicalPlanRecoveryFramesKernel snapshot
+                @?= Right [("host", ["core:deploy-vm"], "native-provider", 1), ("host", ["core:copy-source", alias], "native-provider", 1)]
+            TestLifecyclePlan.canonicalPlanResourceMembersKernel snapshot
+                @?= Right [("host", "core:copy-source"), ("host", "core:deploy-vm"), ("host", alias)]
+            case TestLifecyclePlan.admitPersistedCanonicalPlanSnapshotKernel (stablePlanSnapshotSpecDigest native) oldDigest (Just (stablePlanSnapshotConfigDigest native)) (Just oldVersion) of
+                Left failure -> assertBool "an older format refuses the native adapter" ("reverse adapter" `Text.isInfixOf` failure)
+                Right _ -> assertFailure "the native adapter was read under an older encoding"
+        case mkStepPlan [withNativeProviderReverse (contextInitStep "config" host changes)] of
+            Left (InvalidNativeProviderReverse (CoreStepIdentity ContextInitId)) -> pure ()
+            other -> assertFailure ("expected a refusal for native reverse on a config step, got " <> show (either Just (const Nothing) other))
+  where
+    host = StepFrame "host" "Host"
+    alias = "core:deploy-vm/core:copy-source/guest-alias"
+    changes = const (pure StepChanged)
+    reverseStep = reversedBy (\_ _ -> pure TeardownReleased)
+    ordered =
+        [ reverseStep (deployVMStep "provider" host changes)
+        , reverseStep (projectsOperation (Text.unpack alias) (copySourceStep "share" host changes))
+        ]
 
 assertRecoveryMismatch :: Text.Text -> Either PlanError () -> IO ()
 assertRecoveryMismatch expectedSubject outcome =

@@ -97,6 +97,7 @@ import HostBootstrap.Step (
     operationKeyText,
     projectStep,
     projectStepId,
+    withoutOwnResourceRecord,
  )
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -119,6 +120,20 @@ tests =
             Fixture.withFixtureProjectPlan plan $ \projectPlan ->
                 Plan.canonicalPlanResourceMembersKernel (Fixture.canonicalSnapshotFromProjectPlan projectPlan)
                     @?= Right [("host", "core:deploy-vm")]
+        , testCase "explicit resource membership still refuses an unexpected owned record" $ do
+            let frame = StepFrame "host" "Host"
+                provider = withoutOwnResourceRecord (deployVMStep "provider" frame (const (pure StepChanged)))
+                cluster = deployKindStep "cluster" frame (const (pure StepChanged))
+                steps = either (error . show) id (mkStepPlan [provider, cluster])
+            result <- withSetFixture steps $ \store _root plan verified bound -> do
+                [(clusterKey, clusterBytes)] <- resourceRecordsOfSize 1 plan
+                writeRecord store clusterKey clusterBytes
+                let verifySet = withSetSession store $ \session -> withVerifiedResourceRecordSet session verified bound (const ())
+                verifySet >>= (@?= Right ())
+                providerKey <- resourceKey (stablePlanSnapshotDigest (renderSnapshot plan)) "host" "core:deploy-vm"
+                writeRecord store providerKey (replaceFrame 4 "core:deploy-vm" (replaceFrame 6 "core:deploy-vm" clusterBytes))
+                verifySet
+            assertMalformedContaining "membership differs from the snapshot" result
         , testCase "the preserved daemon's own record is not a member of the stored set" $ do
             let provider = deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
                 daemon = ensureStep "docker" "daemon" (StepFrame "host" "Host") (const (pure StepChanged))

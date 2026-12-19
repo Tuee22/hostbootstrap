@@ -62,6 +62,7 @@ import System.FilePath (dropExtension, takeDirectory, takeExtension, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestName, TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified WslGlobalWallWindowsSpec
 
 managedBody :: [ByteString]
 managedBody =
@@ -155,6 +156,7 @@ tests =
         , testGroup "request construction" windowsEntryCases
         , testGroup "private wall location" privateLocationCases
         , testGroup "read-only ownership observation" ownershipObservationCases
+        , WslGlobalWallWindowsSpec.preparedWallTests
         ]
 
 absentOriginCases :: [TestTree]
@@ -190,27 +192,44 @@ absentOriginCases =
                     ("expected a cleared journal, got " ++ show other)
     , rowCase "apply over an absent origin" "a second apply is an idempotent no-op" $ \target location -> do
         wall <- request "owner" managedBody
-        first <- applyGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "apply"
+        (first, firstWasAlreadyApplied) <- applyGlobalWallWithStatus ownershipRowForHost location wall >>= expectRightLabelled "apply"
+        firstWasAlreadyApplied @?= False
         afterFirst <- ByteString.readFile target
-        second <- applyGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "re-apply"
+        (second, secondWasAlreadyApplied) <- applyGlobalWallWithStatus ownershipRowForHost location wall >>= expectRightLabelled "re-apply"
+        secondWasAlreadyApplied @?= True
         afterSecond <- ByteString.readFile target
         afterSecond @?= afterFirst
         persistedFenceValue (appliedWslConfigRecord second)
             @?= persistedFenceValue (appliedWslConfigRecord first)
         _ <- restoreGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "restore"
         pure ()
-    , rowCase "apply over an absent origin" "each acquisition consumes a strictly newer fence" $ \_ location -> do
+    , rowCase "apply over an absent origin" "each acquisition consumes a strictly newer fence" $ \target location -> do
         wall <- request "owner" managedBody
+        otherOwner <- request "other-owner" managedBody
+        otherSpec <- request "owner" otherManagedBody
+        observeGlobalWallEpoch ownershipRowForHost location wall >>= (@?= Right Nothing)
         first <- applyGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "apply"
-        _ <- restoreGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "restore"
+        let firstEpoch = persistedFenceValue (appliedWslConfigRecord first)
+        observeGlobalWallEpoch ownershipRowForHost location wall >>= (@?= Right (Just firstEpoch))
+        _ <- restoreGlobalWallAtEpoch ownershipRowForHost location wall firstEpoch >>= expectRightLabelled "restore"
         second <- applyGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "re-apply"
+        let secondEpoch = persistedFenceValue (appliedWslConfigRecord second)
         assertBool
             "the second acquisition allocated a strictly newer fence"
-            ( persistedFenceValue (appliedWslConfigRecord second)
-                > persistedFenceValue (appliedWslConfigRecord first)
-            )
-        _ <- restoreGlobalWall ownershipRowForHost location wall >>= expectRightLabelled "final restore"
-        pure ()
+            (secondEpoch > firstEpoch)
+        before <- ByteString.readFile target
+        observeGlobalWallEpoch ownershipRowForHost location otherOwner >>= \outcome -> case outcome of
+            Left (HostWallConflict ForeignWallOwner{}) -> pure ()
+            other -> assertFailure ("expected an owner refusal, got " ++ show other)
+        observeGlobalWallEpoch ownershipRowForHost location otherSpec >>= \outcome -> case outcome of
+            Left (HostWallConflict IncompatibleWallSpec{}) -> pure ()
+            other -> assertFailure ("expected a spec refusal, got " ++ show other)
+        restoreGlobalWallAtEpoch ownershipRowForHost location wall firstEpoch
+            >>= (@?= Left (HostWallConflict (StaleWallFence firstEpoch secondEpoch)))
+        observeGlobalWallEpoch ownershipRowForHost location wall >>= (@?= Right (Just secondEpoch))
+        ByteString.readFile target >>= (@?= before)
+        restoreGlobalWallAtEpoch ownershipRowForHost location wall secondEpoch >>= (@?= Right ())
+        doesFileExist target >>= (@?= False)
     , rowCase "apply over an absent origin" "clause 1 serialises two concurrent entries" $ \_ location -> do
         started <- newEmptyMVar
         finished <- newEmptyMVar

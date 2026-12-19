@@ -29,12 +29,36 @@ fragments:
   - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs
     start: "{- | Attach each direct child forest once. An empty frame still contributes its"
     end: "initialState :: ProjectVerb verb -> ReverseStep -> [Node] -> NodeState"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs
+    start: "preDescentStepKey :: PreDescentStep scope planId frame verb -> Text"
+    end: "-- | The frame whose provider this reachability step makes reachable again."
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs
+    start: "recordRootReverseSessionKernel ::"
+    end: "refuseReverseRootIntent ::"
+  - path: core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs
+    start: "runRootProjectReverseLifecycleEntry ::"
+    end: "-- | A container uses its image entry point; a VM needs the installed binary path."
+  - path: core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs
+    start: "runPreparedRootJournal ::"
+    end: "{- | Run the root frame and every declared forward child under one live root."
   - path: core/hostbootstrap-core/test/TeardownSpec.hs
     start: "import ReverseTraversalOrderSpec (parentCleanupWaitsForChild)"
     end: "import qualified SourceGuard"
   - path: core/hostbootstrap-core/test/TeardownSpec.hs
     start: "    [ parentCleanupWaitsForChild (withExactPlan id)"
     end: '    , testCase "failed worked demo descent blocks every parent cleanup" $'
+  - path: core/hostbootstrap-core/test/TeardownSpec.hs
+    start: '    , testCase "preDescentStepRun returns the provider''s declared reverse" $ do'
+    end: '    , testCase "the reverse driver reaches the provider before child descent" $ do'
+  - path: core/hostbootstrap-core/test/TeardownSpec.hs
+    start: '    , testCase "prepared root reachability journals its own operation before child descent" $'
+    end: '    , testCase "unreachable provider prevents the reverse driver from descending" $ do'
+  - path: core/hostbootstrap-core/test/SealedExportInventory.hs
+    start: '            <> "withFreshExistingBoundReverseRootKernel, withResumedExistingBoundReverseRootKernel, "'
+    end: '            <> "OpenRevisionKind (..), openRevisionKind, HarnessBoundRecovery (..), "'
+  - path: core/hostbootstrap-core/test/SealedExportInventory.hs
+    start: '            <> "TeardownAuthorizationPoint, PreDescentStep, preDescentStepKey, preDescentStepJournalKey, preDescentStepFrame, "'
+    end: '            <> "localWorkKey, localWorkOperationKey, localWorkPolicy, localWorkRun, DescentWork, "'
 oracles:
   - core/hostbootstrap-core/test/compile-fail/CoerceTeardownFrameRoles.hs
   - core/hostbootstrap-core/test/compile-fail/CoerceTeardownWorkRoles.hs

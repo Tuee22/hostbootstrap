@@ -8,7 +8,7 @@ command)
 and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` to
 qualify the foreign endpoint scope assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s) and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers 56b857fddd817d15db04b27ab63c876712c599ced91739f0dd49034541ff7b68
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, and its dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-progress --test-option=--color=never` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers 91eaafa9c851a0d50e12f07c703fad25258ac9f0eaf0fa4b1c388965746bfc03
 **Evidence covers**: `quality/scopes/21.yaml`
 
 > **Purpose**: Supply the scope-indexed endpoint and reachability algebra, the proof-gated blob delivery it
@@ -1065,10 +1065,41 @@ source hashes. The same candidate then ran `cabal test all --test-show-details=d
 x86_64 Ubuntu 24.04.5 CPU guest (an Incus 6.0.0 virtual machine with 10 vCPU, 24 GiB of memory, Linux 6.8.0-151-generic,
 nested KVM and GHC 9.12.4 with Cabal 3.16.1.0) and passed all 6,123 core cases in 5985.90 seconds, 6,149 seconds in all
 with the live provider confirmation on. The guest's default soft open-file limit of 1,024 had failed 95 of 6,123 cases on
-the first attempt, so this run raised it to 1,048,576 (Sprint 29.6 owns the repair of the suite's open-file appetite).
+the first attempt, so this run raised it to 1,048,576 (Sprint 25.31 owns the repair of the suite's open-file appetite).
 The focused case “governed documentation conforms to the standard” passed on the repaired tree on the desktop in 125.85
 seconds and in the guest in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the
 closed tree on the desktop in 52.28 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 21.16: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep of 2026-12-17 to 2026-12-18 over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0) with the soft open-file limit at 1,048,576 and the live provider confirmation set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). From the isolated control directory, `cabal test --offline network-reachability-controls --test-show-details=direct` passed on the desktop (1 case in 12.38 seconds). No source covered by this phase was edited during these runs; the Phase 21 covers digest measured 91eaafa9c851a0d50e12f07c703fad25258ac9f0eaf0fa4b1c388965746bfc03 after them and again after the closure edits.
 
 #### Remaining Work
 
@@ -1079,6 +1110,7 @@ None.
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s) and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers 56b857fddd817d15db04b27ab63c876712c599ced91739f0dd49034541ff7b68
 **Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers b6c883f5cea8c97448db127b6495e0e07efda3d86c494b14ba3460031510ae53
 
 **Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4,

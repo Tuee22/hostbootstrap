@@ -22,6 +22,9 @@ module RecursiveLifecycleSpec (
     nativeDestroyTerminalInterruptionCase,
     nativeHarnessClosingInterruptionCases,
     nativeProductionMigrationResourcesCase,
+    nativeProductionRegistryMigrationCase,
+    nativeProductionProviderGroupCase,
+    productionSnapshotRearmCase,
     spawnAdoptedInterruptionProbe,
     runPublicProcess,
     runCrashReverseProcess,
@@ -126,6 +129,7 @@ import HostBootstrap.Step (
     deployKindStep,
     deployVMStep,
     contextInitStep,
+    copySourceStep,
     declaresProviderProbe,
     declaresProviderResource,
     providerResourceAtCurrentFrame,
@@ -141,6 +145,8 @@ import HostBootstrap.Step (
     projectStepId,
     projectsOperation,
     reversedBy,
+    withNativeProviderReverse,
+    withoutOwnResourceRecord,
  )
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu), detect)
 import HostBootstrap.Substrate.Provider.Command (ProviderSizing (ProviderSizing))
@@ -1175,6 +1181,35 @@ runLifecycleFrameChild = do
     withArgs ["--hostbootstrap-frame-child"] $
         CLI.runHostBootstrapCLI (Text.unpack project) (fixtureSpec root failContainer failCleanup)
 
+productionSnapshotRearmCase :: TestTree
+productionSnapshotRearmCase =
+    testCase "Production re-arms a closed snapshot in its installed encoding" $ do
+        let snapshotRows root executable =
+                filter (Text.isPrefixOf "snapshot." . fst) <$> fixtureAuthorityImage root executable
+            formatBytes version = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE version))
+            assertFormat version rows = case rows of
+                [(_, Just (_, bytes))] ->
+                    assertBool "the recorded snapshot uses the expected plan encoding"
+                        (("HOSTBOOTSTRAP-PLAN" <> formatBytes version) `ByteString.isInfixOf` bytes)
+                _ -> assertFailure ("expected one Production snapshot, found " <> show (map fst rows))
+        withFixtureEnvironmentNamed "hostbootstrap-closed-snapshot-rearm" False False $ \root _ -> do
+            executable <- fixtureExecutable root
+            runPublicProcess root False "rearm-legacy-up" >>= (@?= ExitSuccess)
+            original <- snapshotRows root executable
+            assertFormat 11 original
+            runPublicProcess root False "rearm-destroy" >>= (@?= ExitSuccess)
+            closed <- fixtureAuthorityImage root executable
+            assertBool "Destroy closed the Production lease" $
+                any (\(key, row) -> "lease." `Text.isPrefixOf` key && maybe False (ByteString.isPrefixOf "closed\t" . snd) row) closed
+            runPublicProcess root False "rearm-declared-up" >>= (@?= ExitSuccess)
+            snapshotRows root executable >>= (@?= original)
+            runPublicProcess root False "rearm-destroy" >>= (@?= ExitSuccess)
+        withFixtureEnvironmentNamed "hostbootstrap-fresh-snapshot-rearm" False False $ \root _ -> do
+            executable <- fixtureExecutable root
+            runPublicProcess root False "rearm-declared-up" >>= (@?= ExitSuccess)
+            snapshotRows root executable >>= assertFormat 12
+            runPublicProcess root False "rearm-destroy" >>= (@?= ExitSuccess)
+
 {- | Re-enter the public command in a process whose host-tool discovery sees
 only the fixture's explicit environment, leaving the suite process alone.
 -}
@@ -1185,7 +1220,13 @@ runLifecycleRoot verb = do
     failContainer <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FAIL"
     failCleanup <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL"
     let spec = fixtureSpec root failContainer failCleanup
+        runRearmFixture declaration action =
+            withArgs ["project", action] $
+                CLI.runHostBootstrapCLI (Text.unpack project) (snapshotRearmFixtureSpec root declaration)
     case verb of
+        "rearm-legacy-up" -> runRearmFixture id "up"
+        "rearm-declared-up" -> runRearmFixture withoutOwnResourceRecord "up"
+        "rearm-destroy" -> runRearmFixture withoutOwnResourceRecord "destroy"
         "seed-production-migration" -> do
             withArgs ["project", "up"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
             seedNativeRecoveryFixture root
@@ -2332,6 +2373,20 @@ readCrossingEvents root = do
         )
         events
 
+snapshotRearmFixtureSpec :: FilePath -> (Step -> Step) -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
+snapshotRearmFixtureSpec root declare =
+    either (error . show) id $
+        CLI.finalizeProjectSpec $
+            CLI.addSteps (\_ _ -> [declare step]) $
+                CLI.addForwardChildPlan Fixture.refusingForwardChildPlan $
+                    CLI.projectSpec
+                        passingSuite Fixture.fixtureCommonQuality (CLI.projectActionExtension (pure ()))
+                        [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble root)
+  where
+    step =
+        reversedBy (\_ _ -> pure TeardownReleased) $
+            contextInitStep "re-arm fixture" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))
+
 fixtureSpec :: FilePath -> Bool -> Bool -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
 fixtureSpec = fixtureSpecWith passingSuite
 
@@ -2645,6 +2700,110 @@ nativeProductionMigrationResourcesCase = conditionalCase
     (driveNativeProductionMigrationResources >> driveNativeProductionMigrationRootReverse)
     (assertBool "the migration interceptor requires the Linux POSIX row" (os /= "linux" || not posixOwnershipSupported))
 
+nativeProductionRegistryMigrationCase :: TestTree
+nativeProductionRegistryMigrationCase =
+    conditionalCase
+        ["recovery-interruption", "native Production registry migration"]
+        linuxOwnership
+        "Production migration retains and releases its hosted registry record"
+        driveNativeProductionRegistryMigration
+        (assertBool "the native migration fixture requires the Linux POSIX row" (not linuxOwnership))
+  where
+    linuxOwnership = os == "linux" && posixOwnershipSupported
+
+driveNativeProductionRegistryMigration :: IO ()
+driveNativeProductionRegistryMigration =
+    withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery-managed-registry-migration" False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let project = normalizeExecutableIdentity executable
+            config = root </> Text.unpack project <.> "dhall"
+            original = Fixture.defaultProjectConfig project (Text.pack root) HostOrchestrator
+            candidate = original{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+            provider = root </> "native-provider"
+            cluster = root </> "native-cluster"
+            registryRows = filter (\(_, bytes) -> frameWire "project:deploy-registry" `ByteStringChar8.isInfixOf` bytes)
+        _ <- FakeProvider.newProviderFixture provider "backend" FakeProvider.ProviderAnswers
+        _ <- FakeCluster.newClusterFixture cluster []
+        runPublicProcess root False "seed-production-migration" >>= (@?= ExitSuccess)
+        predecessor <- recoveredFixtureResources root executable
+        length predecessor @?= 3
+        case registryRows predecessor of
+            [(_, bytes)] -> assertBool "the source registry record is owned" (frameWire "owned" `ByteStringChar8.isSuffixOf` bytes)
+            _ -> assertFailure "the source revision must have exactly one registry record"
+
+        writeProjectConfigFile Fixture.projectConfigCodec config candidate
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        migrated <- fixtureAuthorityImage root executable
+        assertBool "the candidate records a Production migration" (any (("migration." `Text.isPrefixOf`) . fst) migrated)
+        active <- recoveredFixtureResources root executable
+        registryRows active @?= registryRows predecessor
+
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop", "delete"])
+        FakeCluster.readNodes cluster >>= (@?= [])
+        released <- recoveredFixtureResources root executable
+        case registryRows released of
+            [(_, bytes)] -> assertBool "the migrated Destroy releases the registry record" (frameWire "released" `ByteStringChar8.isSuffixOf` bytes)
+            _ -> assertFailure "the released revision must have exactly one registry record"
+
+nativeProductionProviderGroupCase :: TestTree
+nativeProductionProviderGroupCase =
+    conditionalCase
+        ["recovery-interruption", "native Production provider group"]
+        linuxOwnership
+        "Production migration reverse settles the exact provider share and alias"
+        driveNativeProductionProviderGroup
+        (assertBool "the native migration fixture requires the Linux POSIX row" (not linuxOwnership))
+  where
+    linuxOwnership = os == "linux" && posixOwnershipSupported
+
+driveNativeProductionProviderGroup :: IO ()
+#if !defined(linux_HOST_OS)
+driveNativeProductionProviderGroup = assertFailure "the Linux migration interceptor is unavailable"
+#else
+driveNativeProductionProviderGroup =
+    forM_ [False, True] $ \foreignGeneration ->
+        withFixtureEnvironmentNamed (fixtureName foreignGeneration) False False $ \root _ -> do
+            executable <- fixtureExecutable root
+            let project = normalizeExecutableIdentity executable
+                config = root </> Text.unpack project <.> "dhall"
+                original = Fixture.defaultProjectConfig project (Text.pack root) HostOrchestrator
+                candidate = original{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+                provider = root </> "native-provider"
+            _ <- FakeProvider.newProviderFixture provider "backend" FakeProvider.ProviderAnswers
+            runPublicProcess root False "seed-production-migration" >>= (@?= ExitSuccess)
+            owned <- recoveredFixtureResources root executable
+            length owned @?= 3
+            writeProjectConfigFile Fixture.projectConfigCodec config candidate
+            runPublicProcess root False "up" >>= (@?= ExitSuccess)
+            if foreignGeneration
+                then do
+                    before <- fixtureAuthorityImage root executable
+                    runPublicProcess root False "destroy" >>= (@?= ExitFailure 1)
+                    fixtureAuthorityImage root executable >>= (@?= before)
+                    FakeProvider.recordedProviderMutations provider >>= (@?= ["launch"])
+                else do
+                    runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                    recoveredFixtureResources root executable >>= (@?= owned)
+                    FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop"])
+                    interceptor <- compileReleaseWriteInterceptor root
+                    environment <- recursiveFixtureEnvironment root False False
+                    let instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", "root-checkpoint")]
+                    (status, output, diagnostic) <- readCreateProcessWithExitCode
+                        (proc executable ["--hostbootstrap-recursive-lifecycle-root", "destroy"]){env = Just (instrumentation <> filter ((`notElem` map fst instrumentation) . fst) environment)} ""
+                    assertEqual (output <> diagnostic) (ExitFailure (-9)) status
+                    FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop", "delete"])
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    released <- recoveredFixtureResources root executable
+                    length released @?= 3
+                    assertBool "retry publishes the provider, share and alias tombstones" (all (ByteStringChar8.isSuffixOf (frameWire "released") . snd) released)
+                    FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop", "delete"])
+  where
+    fixtureName foreignGeneration =
+        "hostbootstrap-recursive-native-recovery-root-only-provider-companions"
+            <> if foreignGeneration then "-foreign-generation" else ""
+#endif
+
 driveNativeProductionMigrationResources, driveNativeProductionMigrationRootReverse :: IO ()
 #if !defined(linux_HOST_OS)
 driveNativeProductionMigrationResources = assertFailure "the Linux migration interceptor is unavailable"
@@ -2902,6 +3061,15 @@ compileReleaseWriteInterceptor root = do
 
 recoveredFixtureSteps :: FilePath -> [Step]
 recoveredFixtureSteps root
+    | nativeProviderCompanionsFixture root =
+        [ withNativeProviderReverse (declaresProviderProbe backend provider)
+        , withNativeProviderReverse $
+            projectsOperation (Text.unpack nativeProviderAliasOperation) $
+                copySourceStep "fixture share" (StepFrame "host-orchestrator-0" "Host") $ \execution -> do
+                    gate <- stepExecutionTakeProjectedGate execution nativeProviderAliasOperation
+                    maybe (assertFailure "the fixture alias has no prepared projection") (const (pure ())) gate
+                    pure StepChanged
+        ]
     | "root-only" `isInfixOf` root = [declaresProviderProbe backend provider]
     | otherwise =
         [ declaresProviderProbe backend $
@@ -2916,6 +3084,12 @@ recoveredFixtureSteps root
             $ projectStep (either error id (projectStepId "deploy-registry")) ProjectManagedReverse "registry" (StepFrame "vm-orchestrator-1" "VM") (const (pure StepChanged))
     provider = deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))
     backend = IncusProviderProbe "fixture-vm" "fixture:image" "fixture-" (root </> "native-provider-store") 2 "2GiB" "12GiB"
+
+nativeProviderCompanionsFixture :: FilePath -> Bool
+nativeProviderCompanionsFixture root = "provider-companions" `isInfixOf` root
+
+nativeProviderAliasOperation :: Text.Text
+nativeProviderAliasOperation = "core:deploy-vm/core:copy-source/guest-alias"
 
 recoveredFixtureSuccessorSpec :: FilePath -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
 recoveredFixtureSuccessorSpec root =
@@ -3035,13 +3209,18 @@ seedNativeRecoveryFixture root = do
     _ <- expectRight =<< withProtectedEntry store (\entry -> do
         let writeResource (plan, frame, operation) = do
                 key <- expectRight (Reconcile.resourceRecordKey plan frame operation) >>= expectRight . mkRecordKey
-                let raw = ByteStringChar8.concat (map frameWire
+                let generation
+                        | operation == nativeProviderAliasOperation && "foreign-generation" `isInfixOf` root = "2"
+                        | otherwise = "1"
+                    raw = ByteStringChar8.concat (map frameWire
                             ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan,
-                             TextEncoding.encodeUtf8 frame, TextEncoding.encodeUtf8 operation, "1",
+                             TextEncoding.encodeUtf8 frame, TextEncoding.encodeUtf8 operation, generation,
                              TextEncoding.encodeUtf8 operation, "1", "running", "fixture", "owned"])
                 _ <- expectRight =<< compareAndSwapProtectedRecord entry key ExpectAbsent raw
                 pure ()
         writeResource (rootPlan, rootFrame, providerOperation)
+        when (nativeProviderCompanionsFixture root) $
+            mapM_ (\operation -> writeResource (rootPlan, rootFrame, operation)) ["core:copy-source", nativeProviderAliasOperation]
         mapM_ writeResource childRecords
         when (registryFixture root) $
             mapM_ (\(plan, frame, _) -> writeResource (plan, frame, "project:deploy-registry")) childRecords

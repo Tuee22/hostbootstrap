@@ -9,8 +9,8 @@ process-boundary recursive-lifecycle tests
 and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` to
 qualify the owned reverse traversal order mutation on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` ; pass ; covers fc45e4bcb239ce83e05a64b5dfd67e7b85df79d2be291f748c2b5748b9fed34b
 **Evidence covers**: `quality/scopes/17.yaml`
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot matching the working scope ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` (6,332 of 6,332 core cases in 3,484.77 s at open-file soft limit 524,288, both quality controls passed, opt-in provider confirmation absent) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` (1/1 in 58.10 s) ; pass ; covers 9136164c9d1eeee7ae82f2b649a1377a249a41e45fae6f7796e9bca59e68db5b
 
 > **Purpose**: Interpret one project plan recursively under a single root coordinator, execute each remote
 > frame through a storeless child executor, and unwind the same plan child-first for reverse verbs and failed
@@ -3745,8 +3745,10 @@ sprint's 400-line bound.
 `Handoff.Process` and `Handoff.Process.Route` are built as private modules on every gate host. The
 compile-fail fixtures therefore require the same hidden-module diagnostic everywhere. Platform-specific
 signal and termination primitives live behind the shared process owner; they do not remove the module or
-its command entry from Windows. Native gate evidence belongs to this phase and the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md).
+its command entry from Windows. Native gate evidence belongs to this phase and the three acceptance phases
+(§ II), each on its own machine: the [Apple Silicon](phase-26-apple-silicon-substrate.md),
+[NVIDIA GPU](phase-27-nvidia-gpu-substrate.md), and
+[Windows and WSL2](phase-28-windows-and-wsl2-substrate.md) acceptance phases.
 
 On 2026-11-14, channel construction was changed to run directly, the unused launchMicros constant was
 removed, and both exception handlers were changed to rethrow asynchronous exceptions. The source guard now
@@ -3763,7 +3765,8 @@ still escalates a surviving group independently of its leader. All 51 process-se
 The outer group finalizer was then aligned to avoid signalling an already empty group on both platform rows;
 45 group-selected and 52 process-selected cases passed on x86_64 Linux under WSL2 on 2026-11-14. A
 host-portable native group-stop case exercises the Windows job and POSIX group rows; its Linux case passed,
-while native Windows confirmation belongs to host-portability acceptance.
+while native Windows confirmation belongs to the
+[Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 A further POSIX case makes the leader exit on TERM while its descendant ignores TERM, then checks group-aware
 KILL escalation and descendant removal. All 46 group-selected cases passed on x86_64 Linux under WSL2 on
 2026-11-14, including the coverage inventory for all four scoped POSIX cases.
@@ -7675,7 +7678,8 @@ names: core build plus 2,543/2,543 tests in 413.56 seconds; demo build, focused 
 the Python code check and 251/251 Python tests in 6.42 seconds. The combined core build/test command
 takes 463.50 seconds; the demo build/focused/full sequence takes 634.09 seconds. Both workspaces
 report the provider-live component's declared no-request result. The same source also passes the
-complete independent x86_64 Linux gate recorded in Sprint 29.5: 2,548/2,548 core cases in each workspace,
+complete independent x86_64 Linux gate, an x86_64 Linux gate-host run that the
+[NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md) owns: 2,548/2,548 core cases in each workspace,
 151/151 demo cases, the Python code check, and 251/251 Python tests.
 
 On 2026-11-15 a private close-control component made the state machine reachable to the test suite while
@@ -9954,11 +9958,107 @@ On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
 
 None.
 
+### Sprint 17.76: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated guest. `cabal test all` from `core/` is the clean guest sweep of 2026-12-17 to 2026-12-18 over the same tree: 6,324 of 6,324 cases passed in 5,726.65 seconds in the dedicated x86_64 Ubuntu 24.04.5 CPU guest of this desktop (Linux 6.8.0-151, nested KVM, Incus 6.0.0, Docker 29.1.3, Kind 0.32.0) with the soft open-file limit at 1,048,576 and the live provider confirmation set, after the same command passed on the desktop itself (Sprint 2.15 and Sprint 13.73). From the isolated control directory, `cabal test --offline reverse-traversal-controls --test-show-details=direct` passed on the desktop (1 case in 91.58 seconds). No source covered by this phase was edited during these runs; the Phase 17 covers digest measured 8b3886198d459a58e18a0607883e4f8269892b2f8714c9eb526b508d55d1dba4 after them and again after the closure edits.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.77: Journal provider reachability before reverse descent [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`
+**Production modules**: `HostBootstrap.Teardown`, `HostBootstrap.Lifecycle.Mode`, and `HostBootstrap.Command.LifecycleEntry` (3; cap 3)
+**Sprint budget**: one root reverse preparation path and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+Give root Destroy's provider reachability action its own durable preparation before entering retained
+children. The admission names the projected provider, root plan, frame, and live Destroy invocation.
+Sprint 24.93 needs that authority to reapply the WSL wall before opening a stopped distribution.
+
+#### Deliverables
+
+- Derive the reachability journal operation from the forest's opaque `PreDescentStep`. Keep its
+  outcome separate from the provider's later deletion and resource release.
+- Admit and settle reachability under the same committed root reverse intent that governs descent.
+  A failed or interrupted reach leaves the subtree outstanding. Require the operation's own
+  recovery observation before reusing any result.
+- Exercise prepared reachability before child admission, its independence from provider deletion,
+  and the phase's declared gate. Sprint 24.93 owns the WSL adapter and its portable wall cases.
+
+#### Validation
+
+On 2026-12-19, inspection for Sprint 24.93 confirmed that the provider's reachability callback
+receives the exact forest node but no prepared journal gate. The root-local delete gate opens
+only after the children settle. Publishing a reachability result as the provider's release
+would make the root-local outcome lookup skip the actual deletion.
+
+The root driver now offers an owning adapter a prepared reachability call before child descent.
+The opaque forest offer derives a separate journal key, and the root verifies the frame and
+Destroy authority before recording its session receipt. Reachability can settle its own attempt
+without publishing any resource release. The ordinary root route still uses the existing callback
+when the owning adapter supplies no prepared call. The WSL owner supplies the physical observation
+and the interrupt recovery in Sprint 24.93.
+
+Three focused teardown cases passed in 0.16 seconds. They check the distinct reachability key and
+the forest's order and refusal behavior. The prepared-call source guard passed in 0.26 seconds.
+The isolated reverse traversal control passed in 53.66 seconds, detecting the compiled variant that
+offered parent cleanup before its child. The documentation gate passed and all 22 unaffected Done
+deferred phase digests matched.
+
+The combined readiness and export sweep completed all 32 selected cases. The only failure was the
+sealed export inventory for `HostBootstrap.Teardown`. Its expected pin now places the reachability
+journal key in the declared export order. The exact case passed on rerun in 0.28 seconds, and every
+other case in the selection had completed successfully. The final candidate passed Fourmolu, the
+documentation gate, and the isolated reverse traversal control, which took 58.10 seconds.
+
+The complete core gate ran from 17:08:07 to 18:07:08 UTC on 2026-12-19 and exited 0. All 6,332 core
+cases passed in 3,484.77 seconds, including the real recursive process-boundary fixtures. Both
+quality controls passed. The opt-in provider component reported that live confirmation was absent.
+The native snapshot's scope digest matched the working checkout at
+`9136164c9d1eeee7ae82f2b649a1377a249a41e45fae6f7796e9bca59e68db5b`. The inherited open-file soft
+limit was 524,288.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
-These dated rows cover the commands and inputs recorded at the time. The current gate additionally
-requires the open qualifications above.
+These dated rows cover earlier commands and inputs. The header records the current scope's evidence.
 
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, and its dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-progress --test-option=--color=never` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` ; pass ; covers 8b3886198d459a58e18a0607883e4f8269892b2f8714c9eb526b508d55d1dba4
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` ; pass ; covers fc45e4bcb239ce83e05a64b5dfd67e7b85df79d2be291f748c2b5748b9fed34b
 **Gate evidence**: 2026-11-25 ; native Ubuntu 24.04.5 x86_64 on matt-caledon-desktop with GHC 9.12.4 and Cabal 3.16.1.0 ;
 `cabal test all --test-show-details=failures --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
 

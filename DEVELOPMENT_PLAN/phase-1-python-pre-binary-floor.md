@@ -9,7 +9,7 @@ Also qualify the native selection mutation with
 `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap`
 on the original and isolated mutated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 2bc503438a3d38893f2bb6ec2b62d027754066f2aa14c4954bfb73a62b678bcb
+**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 5f3c52037c449e6e39b0961285f4e317510a19e2883c49efe35c4a54b6e48589
 **Evidence covers**: `quality/scopes/1.yaml` `hostbootstrap/__init__.py` `hostbootstrap/base_image.py`
 `hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py` `hostbootstrap/cli.py` `hostbootstrap/docker_ops.py`
 `hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
@@ -711,9 +711,62 @@ statements and 478 branches.
 
 None.
 
+### Sprint 1.15: Re-run the declared gate under the one-machine standards [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md)
+
+#### Objective
+
+The one-machine-per-phase standards (§ A, § C, § II) revise the standards file that every deferred phase's
+covers digest measures, which expires this phase's recorded gate evidence under § C. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate. Record the date, the machine, each command, its totals, and the covers digest measured
+before and after the run so the row names the tree it tested. Nothing in this phase's behavior changes with the
+standards edit.
+
+On 2026-12-17 on native Ubuntu 24.04.5 x86_64 (matt-caledon-desktop) with Python 3.12.3 and Poetry 1.8.2, the declared
+gate ran unchanged from two isolated Python-only prefixes staged from the working tree: `hostbootstrap/`, `tests/`,
+`pyproject.toml`, `poetry.lock`, `poetry.toml`, this phase's scope manifest and document, the shared profile and the two
+standards the digest reads, an initialized checkout metadata directory and a copy (not a link) of the Poetry
+environment with the editable install pointed at the prefix. Neither held `core/` or `demo/`. The repository's Poetry
+environment had been removed, so `poetry install` recreated it first, which also rewrote the untracked `poetry.lock`.
+
+`poetry run python -m hostbootstrap.check_code --floor` passed Ruff, Black and strict mypy over all 13 floor modules.
+`poetry run python -m hostbootstrap.test_all tests/python_floor` passed all 383 cases in 2.18 seconds. The registered
+variant `disregard-selected-executable-identity` ran on the original and on an isolated mutated prefix:
+`poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap`
+passed on the original prefix (1 case in 0.07 seconds) and failed alone on the mutated prefix at “native bootstrap
+started before project identity was admitted”. The target `hostbootstrap/bootstrap.py` measured SHA-256
+b936f37d060fd779a3d8174d6b1afe03fd2634cbfce9dbf4498302484b3cb291 for the baseline and
+564b5ed82ca4da0b282092edcba0f68b28e0506f051f00f310747742491bfa5c for the variant, the values Sprint 1.13 recorded.
+
+The Phase 1 covers digest measured 5f3c52037c449e6e39b0961285f4e317510a19e2883c49efe35c4a54b6e48589 in the working tree
+before the run, in the original prefix, and in the working tree after it, and
+b2ffe772230e26a362c142c984d82a0b6a66cd7ecc4b0c7d27e4f26b941cf4cb in the mutated prefix. In the working tree
+`poetry run python -m hostbootstrap.check_code` passed over 13 files and `poetry run python -m hostbootstrap.test_all`
+passed 463 tests at 100% statement and branch coverage over 1,700 statements and 478 branches in the runner's own report.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time.
+
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 2bc503438a3d38893f2bb6ec2b62d027754066f2aa14c4954bfb73a62b678bcb
 
 **Gate evidence**: 2026-12-14 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 227c296390b89e8e5ad4f74d66024727a086d75c258466416faf1a2203544ba7
 

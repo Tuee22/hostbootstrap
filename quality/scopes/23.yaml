@@ -13,8 +13,6 @@ commands:
     argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cpu, --arch, amd64]
   - directory: .
     argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cuda, --arch, amd64]
-  - directory: .
-    argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cpu, --arch, arm64]
 cases:
   - "tests/python_floor/test_source_census.py::test_inventory_command_is_the_reviewed_argv"
   - "tests/python_floor/test_source_census.py::test_parse_manifest_reads_a_path_to_digest_object"

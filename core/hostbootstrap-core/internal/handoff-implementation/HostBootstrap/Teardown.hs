@@ -77,6 +77,7 @@ module HostBootstrap.Teardown (
     TeardownAuthorizationPoint,
     PreDescentStep,
     preDescentStepKey,
+    preDescentStepJournalKey,
     preDescentStepFrame,
     preDescentStepRun,
     runPreDescentReachability,
@@ -591,6 +592,10 @@ type role PreDescentStep nominal nominal nominal nominal
 
 preDescentStepKey :: PreDescentStep scope planId frame verb -> Text
 preDescentStepKey (PreDescentStep point) = authorizationPointKey point
+
+-- | Reachability settles independently of the provider's child-first release.
+preDescentStepJournalKey :: PreDescentStep scope planId frame verb -> Text
+preDescentStepJournalKey pre = preDescentStepKey pre <> ":reach-frame"
 
 -- | The frame whose provider this reachability step makes reachable again.
 preDescentStepFrame :: PreDescentStep scope planId frame verb -> Text

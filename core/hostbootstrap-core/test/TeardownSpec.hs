@@ -3972,6 +3972,7 @@ forestTests =
                 Nothing -> assertFailure "destroy offered no pre-descent step"
                 Just pre -> do
                     preDescentStepKey pre @?= "core:deploy-vm"
+                    preDescentStepJournalKey pre @?= "core:deploy-vm:reach-frame"
                     case preDescentStepRun pre of
                         Nothing -> assertFailure "the pre-descent step carries no declared reverse"
                         Just declared -> do
@@ -3996,6 +3997,21 @@ forestTests =
                 Left _ -> pure ()
                 Right _ -> assertFailure "the intentionally refused descent completed"
             readIORef seen >>= (@?= ["reach", "descent"])
+    , testCase "prepared root reachability journals its own operation before child descent" $
+        SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
+            description <- SourceGuard.readPackageDescription
+            entryPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Command.LifecycleEntry"
+            source <- Text.unpack <$> TextIO.readFile entryPath
+            driver <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runRootProjectReverseLifecycleEntryWithReach" source)
+            journal <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runPreparedRootJournal" source)
+            let retains definition fragment = SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens fragment) (unwords definition) == 1
+            assertBool "the forest's pre-descent offer runs the root reach" $
+                retains driver "driveTeardownForest forest ( \\pre -> do outcome <- runReach store pre"
+            assertBool "the reach session is attached to the reauthorized root and separate operation" $
+                retains driver "recordRootReachSessionKernel protected root plan authority cursor pre sessionName"
+                    && retains driver "(preDescentStepJournalKey pre) ReachFrame perform"
+            assertBool "only deleting work publishes a resource release" $
+                retains journal "action `elem` [DeleteFrame, DeleteCluster, ReleaseResource]"
     , testCase "unreachable provider prevents the reverse driver from descending" $ do
         descents <- newIORef (0 :: Int)
         let recorder _cfg _action = pure (TeardownFailed "provider unreachable")

@@ -325,9 +325,12 @@ boundaries applies is stated once in
 each claim of unrepresentability ships a registered compile-fail fixture.
 
 The host static gate passes host-native on every supported outer host, and the suites assert from none
-of them in particular: the
-[host-portability acceptance phase](DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md) records
-separate native Windows, macOS and Linux runs, and the per-platform difference in their totals is enumerated against the suites' own
+of them in particular: each of the three acceptance phases
+([Apple Silicon](DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md),
+[NVIDIA GPU](DEVELOPMENT_PLAN/phase-27-nvidia-gpu-substrate.md) and
+[Windows and WSL2](DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md)) records separate native runs
+on the gate hosts its own machine produces (macOS and arm64 Linux, x86_64 Linux, and Windows
+respectively), and the per-platform difference in their totals is enumerated against the suites' own
 declared platform conditions rather than left to the run.
 
 Phase status and what each open phase owes are authoritative only in

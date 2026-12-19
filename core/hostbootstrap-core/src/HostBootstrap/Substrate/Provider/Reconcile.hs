@@ -40,6 +40,7 @@ module HostBootstrap.Substrate.Provider.Reconcile (
     withPreparedProviderProvision,
     preparedProviderProvisionBinding,
     preparedProviderProvisionHandle,
+    withPreparedProviderProvisionParts,
     ProviderProvisionSettlement,
     withProviderProvisionSettlement,
     settleProviderProvision,
@@ -190,7 +191,10 @@ import HostBootstrap.Reconcile (
     withStepExecutionOperationEffect,
     withStepExecutionPhaseSuccessor,
  )
-import HostBootstrap.Reconcile.ProviderStart.Internal (FreshManagedPhaseAuthority (FreshManagedPhaseAuthority))
+import HostBootstrap.Reconcile.ProviderStart.Internal (
+    FreshManagedPhaseAuthority (FreshManagedPhaseAuthority),
+    ProviderStartProjectionAuthority (ProviderStartProjectionAuthority),
+ )
 import HostBootstrap.Substrate.Provider.Dependency.Internal (
     ProviderShareDependency (..),
     RunningProviderDependency (..),
@@ -350,12 +354,16 @@ validateManagedProviderHandle managed@(ManagedProviderHandle origin handle recei
 
 -- Initial provider reconciliation -------------------------------------------
 
-data PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion
-    = PreparedProviderProvision
-        (PreparedProviderBinding scope planId backendId providerId)
-        (ResourceHandle scope planId providerId ProviderResource Unclassified Observed)
-        (PreparedOperation scope planId providerId ProviderResource operationKey callDigest attempt journalVersion)
-        (PreparedPreconditions scope planId providerId ProviderResource operationKey callDigest attempt journalVersion)
+data PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion where
+    PreparedProviderProvision ::
+        PreparedProviderBinding scope planId backendId providerId ->
+        ResourceHandle scope planId providerId ProviderResource Unclassified Observed ->
+        StepExecution scope planId ->
+        PlannedResource scope planId providerId ProviderResource providerFrame ->
+        PreparedGate ->
+        PreparedOperation scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+        PreparedPreconditions scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+        PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion
 
 type role PreparedProviderProvision nominal nominal nominal nominal nominal nominal nominal nominal
 
@@ -390,6 +398,9 @@ withPreparedProviderProvision execution backend planned handle gate consume = do
             ( PreparedProviderProvision
                 (providerBinding execution backend handle callDigest)
                 handle
+                execution
+                planned
+                gate
                 prepared
                 sealed
             )
@@ -397,12 +408,28 @@ withPreparedProviderProvision execution backend planned handle gate consume = do
 preparedProviderProvisionBinding ::
     PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion ->
     PreparedProviderBinding scope planId backendId providerId
-preparedProviderProvisionBinding (PreparedProviderProvision binding _ _ _) = binding
+preparedProviderProvisionBinding (PreparedProviderProvision binding _ _ _ _ _ _) = binding
 
 preparedProviderProvisionHandle ::
     PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion ->
     ResourceHandle scope planId providerId ProviderResource Unclassified Observed
-preparedProviderProvisionHandle (PreparedProviderProvision _ handle _ _) = handle
+preparedProviderProvisionHandle (PreparedProviderProvision _ handle _ _ _ _ _) = handle
+
+-- | The owning backend can settle a provider wall under this exact provision.
+withPreparedProviderProvisionParts ::
+    ProviderStartProjectionAuthority ->
+    PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion ->
+    ( forall providerFrame.
+      StepExecution scope planId ->
+      PlannedResource scope planId providerId ProviderResource providerFrame ->
+      PreparedGate ->
+      PreparedOperation scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId providerId ProviderResource operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    result
+withPreparedProviderProvisionParts ProviderStartProjectionAuthority (PreparedProviderProvision _ _ execution planned gate operation preconditions) consume =
+    consume execution planned gate operation preconditions
 
 {- | Opaque outcome of initial provider settlement.
 
@@ -439,7 +466,7 @@ settleProviderProvision ::
         (ProviderProvisionSettlement scope planId backendId providerId)
 settleProviderProvision
     priorProof
-    (PreparedProviderProvision binding handle prepared preconditions)
+    (PreparedProviderProvision binding handle _ _ _ prepared preconditions)
     (ProviderProvisionCallResult observation) = do
         reconciled <- case observation of
             ProviderProvisionCreated generation ->

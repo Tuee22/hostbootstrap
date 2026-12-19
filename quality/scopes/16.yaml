@@ -9,6 +9,7 @@ commands:
     argv: [cabal, test, --offline, cluster-ownership-controls, --test-show-details=direct]
 cases:
   - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.ClusterBackendSpec.a recovered cluster releases only its exact bound node identities
   - hostbootstrap-core.cluster resumption.release resumption.release preserves replacement identity refusal under either listing
   - cluster-ownership-controls:the replaced-node assertion detects the compiled cluster release mutation
 mutations:
@@ -27,6 +28,19 @@ inputs:
   - quality/cluster-ownership/fixture
   - quality/cluster-ownership/hostbootstrap-cluster-ownership-proof.cabal
   - quality/cluster-ownership/test
+fragments:
+  - path: core/hostbootstrap-core/test/ClusterBackendSpec.hs
+    start: "recoveredClusterNodeReleaseCase :: IO ()"
+    end: '{- | With @elsewhere@ the declaration names the state directory as another frame'
+  - path: core/hostbootstrap-core/test/ClusterBackendSpec.hs
+    start: '    , testCase "release resumes only through actual node observations and the shared removal primitive" $'
+    end: '    , testCase "refused creation observes actual absence before retiring the same entry''s origins" $'
+  - path: core/hostbootstrap-core/test/FakeCluster.hs
+    start: "armEmptyClusterNodeListing :: FilePath -> IO ()"
+    end: "armUpdateRefusal, armUpdateStderr :: FilePath -> IO ()"
+  - path: core/hostbootstrap-core/test/FakeCluster.hs
+    start: '    ["container", "ls", "--all", "--filter", label, "--format", "{{.Names}}"]'
+    end: '    ["container", "ls", "--all", "--quiet", "--no-trunc", "--filter", filterArg] ->'
 oracles:
   - core/hostbootstrap-core/test/compile-fail/ImportClusterOwnership.hs
   - quality/cluster-ownership/mutation.json
