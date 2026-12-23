@@ -218,7 +218,7 @@ import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv,
 import qualified System.Environment.Blank as BlankEnvironment
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die, exitWith)
 import System.FilePath (takeDirectory, (</>))
-import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hGetLine, hSeek, openBinaryTempFile, stderr, stdout)
+import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hGetLine, hSeek, openBinaryTempFile, readFile', stderr, stdout)
 import System.IO.Error (isPermissionError)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import System.IO.Unsafe (unsafePerformIO)
@@ -3167,7 +3167,7 @@ tests =
                     run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
                 (up, _) <- run "up"
                 up @?= Left (ExitFailure 1)
-                lines <$> readFile calls >>= (@?= [show ReleaseResource])
+                lines <$> readFile' calls >>= (@?= [show ReleaseResource])
                 (destroy, _) <- run "destroy"
                 destroy @?= Right ()
         , testCase "a failed single-frame up reports cleanup failure" $
@@ -4315,7 +4315,7 @@ tests =
                 [component] -> pure component
                 _ -> assertFailure "main library component is missing or ambiguous"
             sources <- concat <$> traverse (SourceGuard.listHaskellSources . (packageRoot </>)) (SourceGuard.componentSourceDirs mainComponent)
-            sourceContents <- traverse (\path -> (,) path <$> readFile path) sources
+            sourceContents <- traverse (\path -> (,) path <$> readFile' path) sources
             let entryImporters = [path | (path, body) <- sourceContents, SourceGuard.importsModule "HostBootstrap.Command.LifecycleEntry" body]
             assertBool "qualified imports count as lifecycle entry imports" $
                 SourceGuard.importsModule "HostBootstrap.Command.LifecycleEntry" "import qualified HostBootstrap.Command.LifecycleEntry as E"

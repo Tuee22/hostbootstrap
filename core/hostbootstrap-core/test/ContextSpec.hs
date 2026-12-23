@@ -130,7 +130,7 @@ import System.Directory (doesFileExist, getCurrentDirectory, removeFile, withCur
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath (takeDirectory, (</>))
-import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, stderr)
+import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, readFile', stderr)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -1613,8 +1613,8 @@ lifecycleContextAdmissionTests =
             description <- SourceGuard.readPackageDescription
             internalPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Context.Internal"
             facadePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Context"
-            internal <- unwords . words <$> readFile internalPath
-            facade <- unwords . words <$> readFile facadePath
+            internal <- unwords . words <$> readFile' internalPath
+            facade <- unwords . words <$> readFile' facadePath
             let require label fragment source =
                     assertBool
                         ("lifecycle-context source lost " ++ label)

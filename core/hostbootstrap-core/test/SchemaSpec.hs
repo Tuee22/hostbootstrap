@@ -147,7 +147,7 @@ import HostBootstrap.Service.Program (ServiceBackend (..))
 import qualified SourceGuard
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeFile)
 import System.FilePath ((</>))
-import System.IO (hClose, openTempFile)
+import System.IO (hClose, openTempFile, readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
@@ -656,7 +656,7 @@ tests =
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
                 description <- SourceGuard.readPackageDescription
                 path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Config.Schema"
-                source <- readFile path
+                source <- readFile' path
                 tokens <-
                     either
                         assertFailure
@@ -689,7 +689,7 @@ tests =
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
                 description <- SourceGuard.readPackageDescription
                 cliPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.CLI"
-                cliSource <- readFile cliPath
+                cliSource <- readFile' cliPath
                 SourceGuard.recordFieldNames "ProjectSpec" cliSource
                     @?= Right
                         [ "psTestSuite"
@@ -710,7 +710,7 @@ tests =
                 paths <- concat <$> traverse (SourceGuard.listHaskellSources . (packageRoot </>)) directories
                 uniquePaths <- sort . nub <$> traverse canonicalizePath paths
                 forM_ uniquePaths $ \path -> do
-                    source <- readFile path
+                    source <- readFile' path
                     assertBool
                         ("cfgWithContext occurs in " ++ SourceGuard.repoRelativePath packageRoot path)
                         (SourceGuard.countHaskellIdentifier "cfgWithContext" source == 0)
@@ -886,7 +886,7 @@ decodeFixture = do
             let path = root </> "core" </> "hostbootstrap-core" </> "dhall" </> "example.dhall"
             exists <- doesFileExist path
             assertBool ("fixture exists: " ++ path) exists
-            contents <- readFile path
+            contents <- readFile' path
             decoded <- decodeProjectConfigFile path
             decoded @?= expected
             T.stripEnd (T.pack contents) @?= T.stripEnd (renderProjectConfig expected)

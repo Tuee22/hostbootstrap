@@ -18,6 +18,7 @@ import ProviderFrameIdentitySpec (carriedOpenersCheckEveryCoordinate)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified TestDependency
@@ -311,7 +312,7 @@ tests =
             let packageRoot = root </> "core" </> "hostbootstrap-core"
             description <- SourceGuard.readPackageDescription
             dependencyPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Dependency.Internal"
-            dependencySource <- readFile dependencyPath
+            dependencySource <- readFile' dependencyPath
             -- Each implementation is named at its signature, its definition, and
             -- once per domain that opens through it. A requirement added to one
             -- of them therefore reaches every domain rather than one of a pair.
@@ -370,11 +371,11 @@ tests =
             dependencyPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Dependency.Internal"
             executionPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Execution.Internal"
             handoffPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Handoff"
-            dependencySource <- readFile dependencyPath
-            executionSource <- readFile executionPath
-            handoffSource <- readFile handoffPath
+            dependencySource <- readFile' dependencyPath
+            executionSource <- readFile' executionPath
+            handoffSource <- readFile' handoffPath
             corePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Execution.Core"
-            coreSource <- readFile corePath
+            coreSource <- readFile' corePath
             let packageDeclaration =
                     unlines
                         ( takeWhile

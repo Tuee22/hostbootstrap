@@ -60,8 +60,8 @@ its row here.
 | 12 | [Step algebra and the project plan](phase-12-step-algebra-and-project-plan.md) | Done | linux-cpu | — |
 | 13 | [Authenticated handoff and child admission](phase-13-authenticated-handoff-and-child-admission.md) | Done | linux-cpu | — |
 | 14 | [Ownership clauses and reservations](phase-14-ownership-clauses-and-reservations.md) | Done | linux-cpu | — |
-| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Active | linux-cpu | Sprint 15.74; 1 Active |
-| 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Active | linux-cpu | Sprint 16.126; 1 Active |
+| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Done | linux-cpu | — |
+| 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Active | linux-cpu | Sprint 16.127; 1 Active |
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
 | 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
 | 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
@@ -69,10 +69,10 @@ its row here.
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
 | 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
 | 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Done | linux-cpu | — |
-| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.93; 1 Active, 2 Planned |
-| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 2 Planned |
+| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.126; 1 Active |
+| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.33; 1 Active |
 | 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active, 3 Planned |
-| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active, 2 Planned |
+| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Done | **nvidia** | — |
 | 28 | [Windows and WSL2 substrate](phase-28-windows-and-wsl2-substrate.md) | Active | **windows** | Sprint 28.5; 1 Active, 7 Planned |
 
 ## The current frontier

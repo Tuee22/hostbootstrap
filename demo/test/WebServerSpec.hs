@@ -27,7 +27,7 @@ import Network.Wai.Internal (ResponseReceived (ResponseReceived))
 import qualified Network.WebSockets as WS
 import System.Directory (createDirectory, doesDirectoryExist, getTemporaryDirectory, listDirectory, removeFile, removePathForcibly)
 import System.FilePath ((</>))
-import System.IO (hClose, openTempFile)
+import System.IO (hClose, openTempFile, readFile')
 import System.IO.Error (isAlreadyInUseError)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -117,7 +117,7 @@ markerRouteTouchesOnlyItsFile root = do
 
 webServerOwnsNoDurableLocation :: Assertion
 webServerOwnsNoDurableLocation = do
-    serverSource <- readFile "src/HostBootstrapDemo/Web/Server.hs"
+    serverSource <- readFile' "src/HostBootstrapDemo/Web/Server.hs"
     assertBool "the web server names the in-node durable literal" (not ("/var/lib/hostbootstrap-demo-data" `isInfixOf` serverSource))
     assertBool "the web server creates or checks a directory" (not (any (`isInfixOf` serverSource) ["createDirectoryIfMissing", "doesDirectoryExist"]))
 

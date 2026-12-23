@@ -71,6 +71,7 @@ import HostBootstrap.Step (mkStepPlan)
 import System.Directory (createDirectory, doesPathExist, renameFile)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
@@ -914,7 +915,7 @@ engineTests =
                                 then terminateProcess child >> assertFailure "the child never reached its readiness probe"
                                 else threadDelay 100000 >> waitReady (attempts - 1)
             waitReady 600
-            storeRoot <- readFile readyPath
+            storeRoot <- readFile' readyPath
             terminateProcess child
             _ <- waitForProcess child
             opened <- openProtectedStore storeRoot

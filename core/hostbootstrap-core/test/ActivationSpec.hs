@@ -99,6 +99,7 @@ import qualified SourceGuard
 import System.Directory (createDirectory, createDirectoryIfMissing, doesDirectoryExist, listDirectory, removeFile)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -2034,7 +2035,7 @@ sealedManifestTests =
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
             path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Activation"
-            source <- readFile path
+            source <- readFile' path
             let names =
                     [ "Scope"
                     , "PlanDigest"

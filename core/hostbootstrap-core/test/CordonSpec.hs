@@ -26,6 +26,7 @@ import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import qualified System.Info as Info
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -225,7 +226,7 @@ foundationCases =
     , testCase "capacity observation uses described commands without interpreter text" $
         -- DEVELOPMENT_PLAN/rationale.md: "A script is a fork of the binary, and it is the fork nothing can check".
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            source <- readFile (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Cordon" </> "Foundation.hs")
+            source <- readFile' (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Cordon" </> "Foundation.hs")
             assertBool "Foundation still invokes a PowerShell command" $
                 all ((`notElem` SourceGuard.haskellTokens source) . show) (["-Command", "-NoProfile"] :: [String])
             SourceGuard.countHaskellIdentifier "PowerShell" source @?= 0

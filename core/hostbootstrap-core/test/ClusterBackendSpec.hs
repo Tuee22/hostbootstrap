@@ -78,7 +78,7 @@ import HostBootstrap.Protected (
  )
 import HostBootstrap.Reconcile
 import HostBootstrap.Step
-import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu, LinuxGpu))
 import PlatformPath (hostPathAsPosixDescriptor)
 import ResourceRecordSpec (replaceFrame, resourceRecords)
 import SealedExportInventory (pinnedPrivateExportLists)
@@ -127,6 +127,7 @@ tests =
                 FakeCluster.readRelays root >>= (@?= [])
         , testGroup "retained release preflights" retainedReleasePreflightCases
         , testCase "a recovered cluster releases only its exact bound node identities" recoveredClusterNodeReleaseCase
+        , testCase "a retained release resolves the host's own driver so a Linux GPU cluster is read where its records live" retainedReleaseResolvesTheHostDriverCase
         , testCase "a hosted registry is released only when its Deployment or its cluster is gone" (hostedRegistryReleaseCase False)
         , testCase "a registry release reads the executing frame's cluster state where the declared directory is absent" (hostedRegistryReleaseCase True)
         , testGroup "what the driver's listing means" statusCases
@@ -136,6 +137,17 @@ tests =
         , testGroup "loopback-bound exposure" exposureCases
         , testGroup "recovered readiness" recoveredReadinessCases
         ]
+
+retainedReleaseResolvesTheHostDriverCase :: IO ()
+retainedReleaseResolvesTheHostDriverCase = do
+    stateOn LinuxGpu @?= "/run/project/.data/cluster/nvkind/state"
+    stateOn LinuxCpu @?= "/run/project/.data/cluster/kind/state"
+    nodesOn LinuxGpu @?= ["control-plane", "worker"]
+    nodesOn LinuxCpu @?= ["control-plane"]
+  where
+    resolvedOn name = retainedClusterPlan (HostConfig (Substrate name Amd64) mempty) "project" "/run/project" Production
+    stateOn = clusterRuntimeStateDirectory . resolvedOn
+    nodesOn = clusterNodeSuffixes . resolvedOn
 
 recoveredClusterNodeReleaseCase :: IO ()
 recoveredClusterNodeReleaseCase = do

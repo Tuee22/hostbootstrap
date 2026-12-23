@@ -205,6 +205,7 @@ module HostBootstrap.Lifecycle.Session (
     readAbandonedRootedReleaseCoordinatesKernel,
     readLegacyRootedTerminalAttemptKernel,
     readCommittedResourceDispositions,
+    readPotentialResourceAcquisitions,
     sourceSessionCommitment,
     sourceSessionCommitmentFromManifestKernel,
 
@@ -3854,6 +3855,16 @@ enumerateOperationRecords session planDigest = do
   where
     describe (record, operation, sid) =
         (classifyRecordedPhase (phaseTextOf (transactionRecordPayload record)), operation, sid)
+
+{- | A terminal step refusal did not commit a resource. Any unresolved or
+successful attempt still requires the matching record during recovery.
+-}
+readPotentialResourceAcquisitions :: ProtectedSession session -> Text -> IO (Either SessionError [Text])
+readPotentialResourceAcquisitions session planDigest =
+    fmap (potential <$>) (readNamedOperationRecords session planDigest)
+  where
+    potential records =
+        [operation | (record, operation, _) <- records, phaseTextOf (transactionRecordPayload record) /= "StepObservedTerminal"]
 
 {- | Read the already committed ownership outcomes in the plan journal.
 Transaction stamps order superseding outcomes across sessions.

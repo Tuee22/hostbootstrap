@@ -101,6 +101,7 @@ import System.Directory (
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestName, TestTree, testGroup)
@@ -132,11 +133,11 @@ columnTests =
     , testCase "the ownership column offers no second routing decision" $
         -- DEVELOPMENT_PLAN/rationale.md: VM crossings share one placement renderer.
         SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Frame.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Frame.hs")
             SourceGuard.countHaskellIdentifier "frameOwnsLocally" source @?= 0
     , testCase "the symbolic-link interpreter observes identity through the selected row" $
         SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
             mapM_
                 (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
                 ["mkKernelObjectIdentity", "deviceID", "fileID"]
@@ -147,7 +148,7 @@ columnTests =
                 @?= 1
     , testCase "symbolic-link unlink admission consumes the fresh identity observation" $
         SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
             mapM_
                 (\spelling -> SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens spelling) source @?= 1)
                 [ "removeExactSymbolicLink row target linkTarget identity (reobserveReportedIdentity bound . OriginPresent)"
@@ -1135,7 +1136,7 @@ crossingTests =
     [ testCase "the crossing child uses the production frame transaction dispatcher" $
         -- DEVELOPMENT_PLAN/rationale.md: Frame transactions share their production dispatcher.
         SourceGuard.withPackageSourceIn ["test"] $ \_ testRoot -> do
-            source <- readFile (testRoot </> "Spec.hs")
+            source <- readFile' (testRoot </> "Spec.hs")
             mapM_
                 (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
                 ["interpretShippedOwnership", "interpretShippedClusterExposure"]

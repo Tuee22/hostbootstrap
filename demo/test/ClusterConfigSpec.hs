@@ -41,6 +41,7 @@ import HostBootstrapDemo.Config (ProjectConfig (context, resources), accelerator
 import System.Directory (createDirectory, doesDirectoryExist)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import Test.Tasty (TestTree, testGroup)
@@ -97,7 +98,7 @@ tests =
     templatesAgreeWithRender =
         mapM_ templateAgrees [("kind.yaml", KindDriver), ("nvkind-in-cluster.yaml", NvkindDriver)]
     templateAgrees (file, driver) = do
-        template <- readFile file
+        template <- readFile' file
         let body = unlines (dropWhile ("#" `isPrefixOf`) (lines template))
         fmap (\(bytes, _, _, _, _) -> ByteStringChar8.unpack bytes) (renderExactClusterConfig driver hostPlacement productionName durableDockerHostPath demoInNodeDurablePath digest hostCfg [(digest, "vm-project-container-1")])
             @?= Right body

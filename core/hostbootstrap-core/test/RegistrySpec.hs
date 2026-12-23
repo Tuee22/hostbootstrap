@@ -66,6 +66,7 @@ import System.Directory (
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeExtension, (</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import Test.Tasty (TestTree, testGroup)
@@ -194,7 +195,7 @@ runRegistryDockerProbe arguments = do
         Just directory -> do
             let path = directory </> "config.json"
             configExists <- doesFileExist path
-            if configExists then Just <$> readFile path else pure Nothing
+            if configExists then Just <$> readFile' path else pure Nothing
     input <- getContents
     print (arguments, payload, config, contents, input)
 
@@ -395,9 +396,9 @@ tests =
             cwd <- getCurrentDirectory
             root <- findRepoRoot cwd >>= maybe (fail ("could not locate repository root from " ++ cwd)) pure
             let sourceRoot = root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap"
-            liftSource <- readFile (sourceRoot </> "Lift.hs")
-            networkSource <- readFile (sourceRoot </> "Network.hs")
-            registrySource <- readFile (sourceRoot </> "Registry.hs")
+            liftSource <- readFile' (sourceRoot </> "Lift.hs")
+            networkSource <- readFile' (sourceRoot </> "Network.hs")
+            registrySource <- readFile' (sourceRoot </> "Registry.hs")
             assertBool
                 "Lift must not import the higher Registry module"
                 (not (importsModule "HostBootstrap.Registry" liftSource))

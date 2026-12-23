@@ -83,17 +83,9 @@ not explain the lower-level cause of intermittent WSL2 image-store corruption.
 `wslInstallArgs` is the sole registration builder and has both a production consumer and tests; no
 `wsl --import` or cached-rootfs builder exists.
 
-### Open gaps
-
-- **Wall settlement kernel unadopted.** The production WSL wall is applied and released through
-  `HostBootstrap.Wsl2.GlobalWall.Host` directly, not through the typed reservation and settlement chain of
-  [Resource wall and global effect](#resource-wall-and-global-effect). Production adoption is owed by
-  [the worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) (see
-  [§ O](../../DEVELOPMENT_PLAN/development_plan_standards.md#o-resource-budget-and-cordoning)).
-- **Migrated wall results refused at the mint.** `withProviderWallSettlementPermitFromObservation` refuses
-  `WallMigrated` as a non-owning observation, so the `Changed Repaired` settlement the contract names is
-  unreachable (see [Resource wall and global effect](#resource-wall-and-global-effect)). Owed by
-  [the cluster-lifecycle-and-cordoning phase](../../DEVELOPMENT_PLAN/phase-16-cluster-lifecycle-and-cordoning.md).
+The provider wall is wired through the prepared provision and retained root reverse routes. Native
+confirmation of registration, utility shutdown, reachability and restoration belongs to the
+[Windows and WSL2 acceptance](../../DEVELOPMENT_PLAN/phase-28-windows-and-wsl2-substrate.md).
 
 ## Platform reconciliation
 
@@ -163,38 +155,27 @@ install the Haskell toolchain. See
 
 ## Resource wall and global effect
 
-WSL2 has no per-distro CPU or memory limit. The provider merges managed `[general]`/`[wsl2]` sections
-into the user's global `%UserProfile%\.wslconfig`. Initial creation follows that write with
-`wsl --shutdown` before install. On an existing distro, current reconcile re-acquires the wall but runs
-shutdown only when the distro is stopped; a running distro is deliberately left live, so changed
-CPU/memory values may not take effect during that invocation. A file rewrite is therefore not an applied
-cordon.
+The WSL2 provider applies CPU and memory limits to the user's shared utility VM. During prepared
+provisioning it merges the managed `[general]` and `[wsl2]` sections into `%UserProfile%\.wslconfig`.
+It shuts down the utility VM when the applied wall epoch lacks a confirmed reload, then observes that
+the distribution is stopped before it records the reload. A retry with the same confirmed epoch
+leaves the running VM in place.
 
-The production wall acquire (`applyCurrentUserGlobalWall`) returns the applied file record or a
-`HostWallError`, and the release (`restoreCurrentUserGlobalWall`) returns success or a `HostWallError`. The
-typed settlement kernel (target contract, below) instead classifies the provider's report as a
-`WallAcquireObservation`. The permit mint (`withProviderWallSettlementPermitFromObservation`) admits only a
-successful observation with a positive epoch, and `settleProviderWallCall` settles the permit:
+The owning backend turns the applied file record into a `WallAcquireObservation`.
+`withProviderWallSettlementPermitFromObservation` admits a successful observation with a positive
+epoch, and `settleProviderWallCall` settles the permit:
 
-| `WallAcquireObservation` | Contract | Tree |
-|---|---|---|
-| `WallApplied` (positive epoch) | `Changed Created`, minting the live authority | as the contract |
-| `WallAlreadyExact` (positive epoch) | `Unchanged`, minting the live authority | as the contract |
-| `WallMigrated` (positive epoch) | `Changed Repaired`, minting the live authority | refused at the mint as a non-owning observation (`Failure`, `DoNotRetry`) |
-| `WallRefused`, `WallAcquireFailed`, `WallAcquireUncertain`, or a zero epoch | refused at the mint; never reaches settlement | as the contract (`Failure`, `DoNotRetry`) |
+| Observation | Settlement |
+|---|---|
+| `WallApplied` | Created with live wall authority |
+| `WallAlreadyExact` | Unchanged with live wall authority |
+| `WallMigrated` | Repaired with live wall authority |
+| `WallRefused`, `WallAcquireFailed`, `WallAcquireUncertain`, or a zero epoch | Refused before settlement |
 
-Migrated is a lawful acquisition result of the unchanged/migrated/refused contract in
-[§ O](../../DEVELOPMENT_PLAN/development_plan_standards.md#o-resource-budget-and-cordoning); the mint's
-refusal of it is an open gap (see [Open gaps](#open-gaps)).
+The provider uses the same retained owner and budget at stop, delete and Destroy reachability.
+`HostBootstrap.Wsl2.GlobalWall.Windows` derives the wall target and state directory from the
+`USERPROFILE` environment variable. The profile must be an absolute Windows path.
 
-The lifecycle never names the file. `spLaunch` emits `ApplyGlobalWslWall <managed body>` and
-`spStop`/`spDestroy` emit `ReleaseGlobalWslWall <managed body>`; all three take the same
-`ResourceEnvelope`, so teardown releases exactly the wall bring-up applied, and a *different*
-declaration is a structured conflict rather than an overwrite. The production entry points
-(`applyCurrentUserGlobalWall`, `restoreCurrentUserGlobalWall`) accept no pathname:
-`HostBootstrap.Wsl2.GlobalWall.Windows` derives the target `.wslconfig` and the wall's state directory from
-the `USERPROFILE` environment variable. Both entry points admit only a non-empty absolute profile under
-Windows path grammar, refusing unset, empty and relative values before opening the target or store.
 The location representation, raw opener and store/key access live in the private
 `HostBootstrap.Wsl2.GlobalWall.Location` module, shared by the driver, Windows entry and real-store
 crash fixtures. The public Host facade retains its opaque location, target reporting and read-only
@@ -207,13 +188,10 @@ It calls `hostWallOwnershipPresent`, which reads the canonical active record and
 or the protected-store fault. Any retained bytes mean ownership remains. This observation discloses
 no location, store, key or mutation authority, and leaves record version and bytes unchanged.
 
-The typed authority chain for this shared state is the target contract of
-[§ O](../../DEVELOPMENT_PLAN/development_plan_standards.md#o-resource-budget-and-cordoning). Its kernels live in
-`HostBootstrap.Cluster.Budget` and run in the core suites; the production WSL path does not use them
-(see [Open gaps](#open-gaps)). In order:
+The provider uses the authority chain defined by
+[the resource budgeting contract](resource_budgeting.md).
 
-1. Planning derives a pure exact `ProviderWallSpec`, its `EffectiveBudget`, and a proved `BudgetPartition`
-   before touching the shared file.
+1. Planning derives the exact `ProviderWallSpec` from the validated budget and selected provider.
 2. The same-spec `ProviderWallReservation` is minted only from the exact plan/provider operation's durable
    `PreparedGate`. It carries that gate's session, fence, attempt, and journal version; it is journal
    lineage, not an OS handle.
@@ -225,8 +203,9 @@ The typed authority chain for this shared state is the target contract of
    the live `ProviderWallAuthority` together with the epoch-indexed `WslGlobalWallLease`. The lease is an
    output of this step, never an input to it. A refused, failed, or uncertain result is refused at the
    mint and yields no mutation authority.
-6. Every later reconcile or restore requires the live authority, the lease, and the exact partition
-   projection, and revalidates the wall epoch and fence at the call.
+6. A later root reverse invocation reads the exact retained provider generation. The provider holds its
+   native ownership entry while the prepared reachability call reapplies the wall or the prepared
+   release recovers the wall epoch and restores the original file.
 
 The wall is acquired through the host-wall backend, which holds all four
 [ownership invariant](../architecture/ownership_invariant.md) clauses. A backup pathname alone cannot
@@ -240,7 +219,7 @@ The implementation is split so that the ownership logic is not Windows-only:
 | `HostBootstrap.Wsl2.GlobalWall` | the pure phase machine, receipts, and conflicts; settlement (`settleWallApply`) returns a `WallReceipt`, and a `WallAuthority` exists only inside `withWallAuthority` over that receipt |
 | `HostBootstrap.Wsl2.GlobalWall.ConfigBytes` | the byte-exact UTF-8/UTF-16 managed-section merge |
 | `HostBootstrap.Wsl2.GlobalWall.Host` | the recovery driver and durable record codec |
-| `HostBootstrap.Wsl2.GlobalWall.Windows` | where the one wall is, and nothing else |
+| `HostBootstrap.Wsl2.GlobalWall.Windows` | current-user wall location and provider settlement adapter |
 
 The wall record is plain data. Its phase,original bytes and target identity are trusted from the
 wall's protected store;shape and reservation checks do not prove that those fields came from completed

@@ -1038,7 +1038,7 @@ e2eClosesOnlyThroughTheContract =
         countHaskellIdentifier "closeRun" source @?= 2
         countHaskellIdentifier "admitPlan" source @?= 2
         countHaskellTokenSequence exitMappedToPass source @?= 0
-        -- The assertion hands the closure the real lift, and the verdict is the closure's own.
+        -- The assertion hands the closure the real lift (the interpreter, but for a plain file read in the outer host's frame), and the verdict is the closure's own.
         countHaskellTokenSequence closesThroughTheLift source @?= 1
         countHaskellTokenSequence verdictFromClosure source @?= 1
 
@@ -1048,7 +1048,7 @@ exitMappedToPass = ["Right", "(", "ExitSuccess", ",", "_", ",", "_", ")", "->", 
 
 -- | The one call that gives the closure the real lift, and the one line that turns its outcome into the verdict.
 closesThroughTheLift, verdictFromClosure :: [String]
-closesThroughTheLift = ["closeE2E", "(", "liftLeaf", "cfg", "frame", ")", "inputs", "durableRoot", "inNodePath"]
+closesThroughTheLift = ["closeE2E", "(", "liftAssertionLeaf", "cfg", "frame", ")", "inputs", "durableRoot", "inNodePath"]
 verdictFromClosure = ["pure", "(", "e2eVerdict", "closed", ")"]
 
 serviceWitnessIsWired :: TestTree

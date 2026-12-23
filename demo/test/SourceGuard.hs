@@ -22,6 +22,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
+import System.IO (readFile')
 import Test.Tasty.HUnit (assertFailure)
 
 {- | The Haskell lexemes of a source, comments removed.
@@ -88,7 +89,7 @@ listHaskellSources directory = do
 readHaskellSources :: FilePath -> IO [(FilePath, String)]
 readHaskellSources directory = do
     paths <- listHaskellSources directory
-    traverse (\path -> (,) path <$> readFile path) paths
+    traverse (\path -> (,) path <$> readFile' path) paths
 
 {- | The contents of one file, read as bytes and decoded as UTF-8 whatever the process locale is.
 

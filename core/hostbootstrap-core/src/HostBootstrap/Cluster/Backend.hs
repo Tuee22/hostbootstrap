@@ -48,6 +48,7 @@ module HostBootstrap.Cluster.Backend (
     runClusterReconcileCall,
     releaseRetainedCluster,
     releaseRetainedClusterFenced,
+    retainedClusterPlan,
     runRecoveredKindDelete,
     releaseHostedRegistryDeployment,
     withPreparedReadyRegistryDeployment,
@@ -135,6 +136,7 @@ import HostBootstrap.Cluster.Exposure.Internal (exposureRelayMarker)
 import HostBootstrap.Cluster.Lifecycle (
     ClusterDriver (KindDriver, NvkindDriver),
     ClusterPlan (clusterDriver, clusterName, dataPath),
+    ClusterProfile,
     ExposureIntent,
     PlanOwnedClusterConfig,
     RetainedClusterProjection,
@@ -151,7 +153,7 @@ import HostBootstrap.Cluster.Lifecycle (
     planOwnedClusterOwnershipIdentity,
     planOwnedClusterStateDirectory,
     profileFromPlanName,
-    resolvePlan,
+    resolveAcceleratorPlan,
     retainedClusterKubeconfigPath,
     retainedClusterName,
     retainedClusterNodeNames,
@@ -238,7 +240,7 @@ import HostBootstrap.Config.Class (ProjectCfg)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Effect.Run (CapturedRun (..))
 import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand, withCommandStdin)
-import HostBootstrap.HostConfig (HostConfig, resolveMaybe)
+import HostBootstrap.HostConfig (HostConfig (hcSubstrate), resolveMaybe)
 import HostBootstrap.HostTool (HostTool (Docker, Helm, Kubectl), toolCommandName)
 import HostBootstrap.Lifecycle.Dependency.Internal (
     ChartArtifactDigest (..),
@@ -768,7 +770,7 @@ releaseRetainedCluster :: HostConfig -> RetainedClusterProjection -> IO (Either 
 releaseRetainedCluster cfg retained = releaseRetainedClusterWithFence cfg retained Nothing Nothing
 
 releaseRetainedClusterFenced :: HostConfig -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> IO (Either ReconcileError ())
-releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster plan gate of
+releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster cfg plan gate of
     Left failure -> pure (Left failure)
     Right cluster -> releaseRetainedClusterWithFence cfg (retainedClusterProjection cluster) (Just gate) Nothing
 
@@ -800,7 +802,7 @@ runRecoveredKindDelete cfg project profile snapshot frame gate predecessor =
             else Left "the recovered cluster cleanup has a foreign gate"
         _ <- renderRecoveredResourceReleaseKernel plan frame operation predecessor
         retainedProfile <- either (Left . Text.pack . show) Right (profileFromPlanName profile)
-        pure (resolvePlan (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
+        pure (retainedClusterPlan cfg (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
 
 {- | Prepare the registry Deployment's acquisition from the cluster readiness
 the node just obtained: the handle and the dependency probe both come out of
@@ -876,7 +878,7 @@ releaseHostedRegistryDeployment cfg project profile snapshot frame gate predeces
         description@(ClusterObjectProbeDescription _ _ _ kind _) <- canonicalPlanRecoveryClusterObjectKernel snapshot frame operation
         retainedProfile <- either (Left . Text.pack . show) Right (profileFromPlanName profile)
         if kind == "deployment"
-            then Right (description, resolvePlan (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
+            then Right (description, retainedClusterPlan cfg (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
             else Left "the retained registry object is not a Deployment"
     frameStateDirectory declared cluster own = do
         declaredHere <- doesDirectoryExist declared
@@ -933,10 +935,17 @@ refuseSupersededCleanup session gate = case mkRecordKey "routed-cluster-cleanup-
                         | otherwise -> Left "the registry release has been superseded"
                     Nothing -> Left "the recorded routed fence is malformed"
 
+{- | The cluster a retained release resolves: the host's own driver, because the plan snapshot names no
+driver and a Linux GPU cluster keeps its records under the accelerator driver's state directory. Resolving it
+as the kind driver reads a directory that holds no ownership record and so releases nothing.
+-}
+retainedClusterPlan :: HostConfig -> String -> FilePath -> ClusterProfile -> ClusterPlan
+retainedClusterPlan cfg project root profile = resolveAcceleratorPlan project root profile (hcSubstrate cfg)
+
 -- The gate chooses the admitted plan; the plan alone chooses the target.
 -- Do not accept a caller-supplied ClusterPlan beside that authority.
-admittedCleanupCluster :: ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> Either ReconcileError ClusterPlan
-admittedCleanupCluster plan gate
+admittedCleanupCluster :: HostConfig -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> Either ReconcileError ClusterPlan
+admittedCleanupCluster cfg plan gate
     | preparedGatePlan gate /= ProjectPlan.stablePlanSnapshotDigest snapshot
         || preparedGateOperation gate /= "core:deploy-kind"
         || preparedGateFence gate == 0
@@ -945,7 +954,7 @@ admittedCleanupCluster plan gate
         Left (Conflict (ConflictDetail "cluster cleanup" "the admitted plan and operation" "a different routed gate" "use the gate issued for this plan and cluster operation"))
     | otherwise = case profileFromPlanName (ProjectPlan.projectPlanProfileName plan) of
         Left failure -> Left (Failure (FailureDetail "resolve routed cluster cleanup" (Text.pack (show failure)) DoNotRetry))
-        Right profile -> Right (resolvePlan (Text.unpack (ProjectPlan.projectPlanProjectName plan)) (ProjectPlan.stablePlanSnapshotRoot snapshot) profile)
+        Right profile -> Right (retainedClusterPlan cfg (Text.unpack (ProjectPlan.projectPlanProjectName plan)) (ProjectPlan.stablePlanSnapshotRoot snapshot) profile)
   where
     snapshot = ProjectPlan.renderSnapshot plan
 
@@ -1945,7 +1954,7 @@ releaseRecordedClusterExposure :: HostConfig -> ClusterPlan -> IO (Either Reconc
 releaseRecordedClusterExposure cfg plan = releaseRecordedClusterExposureWithFence cfg plan Nothing
 
 releaseRecordedClusterExposureFenced :: HostConfig -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> IO (Either ReconcileError ())
-releaseRecordedClusterExposureFenced cfg plan gate = case admittedCleanupCluster plan gate of
+releaseRecordedClusterExposureFenced cfg plan gate = case admittedCleanupCluster cfg plan gate of
     Left failure -> pure (Left failure)
     Right cluster -> releaseRecordedClusterExposureWithFence cfg cluster (Just gate)
 

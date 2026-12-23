@@ -53,6 +53,7 @@ import System.Directory (
     renameFile,
  )
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestName, TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -100,8 +101,8 @@ descriptorCases =
         shippedAuthorityPath (shippedAuthority (guestAliasOwnershipTransaction spec (ShipTakeSymbolicLink (fixtureLinkTarget "/mnt/c/demo/data"))))
             @?= "/mnt/c/demo/data/.hostbootstrap-alias-authority-v1"
     , testCase "the alias adapter contains no guest interpreter or tool-discovery fallback" $ do
-        source <- readFile "src/HostBootstrap/Substrate/Provider/Alias.hs"
-        providerSource <- readFile "src/HostBootstrap/Substrate/Provider.hs"
+        source <- readFile' "src/HostBootstrap/Substrate/Provider/Alias.hs"
+        providerSource <- readFile' "src/HostBootstrap/Substrate/Provider.hs"
         assertBool "the alias adapter does not use the shipped ownership transaction" ("ShipTakeSymbolicLink" `contains` source)
         mapM_
             (\legacy -> assertBool ("legacy alias driver remains: " <> legacy) (not (legacy `contains` source)))

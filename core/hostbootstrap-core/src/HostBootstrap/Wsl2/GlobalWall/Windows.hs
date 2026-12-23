@@ -24,6 +24,7 @@ module HostBootstrap.Wsl2.GlobalWall.Windows (
     applyCurrentUserGlobalWall,
     restoreCurrentUserGlobalWall,
     applyCurrentUserGlobalWallObserved,
+    reacquireCurrentUserWslProviderWall,
     withWslProviderWallSettlement,
     restoreCurrentUserWslProviderWall,
     restoreWslProviderWallAt,
@@ -36,6 +37,7 @@ import qualified Data.ByteString.Char8 as ByteString
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
+import Data.Word (Word64)
 import HostBootstrap.Cluster.Budget (
     LiveProviderWall,
     PreparedProviderWallCall,
@@ -150,6 +152,19 @@ wslProviderWallRequest owner args =
         "hostbootstrap/wsl-provider-wall/reservation/v1"
         "hostbootstrap/wsl-provider-wall/receipt/v1"
         (map ByteString.pack args)
+
+-- | Apply the retained provider's exact wall under its prepared reachability call.
+reacquireCurrentUserWslProviderWall ::
+    ProviderStartProjectionAuthority ->
+    Text ->
+    ResourceBudget ->
+    IO (Either ReconcileError Word64)
+reacquireCurrentUserWslProviderWall authority owner budget =
+    case first HostWallUnsupported (wsl2SizingArgsForBudget budget) >>= wslProviderWallRequest owner of
+        Left failure -> pure (Left (wallFailure failure))
+        Right request -> do
+            applied <- applyCurrentUserGlobalWallObserved authority request
+            pure (first wallFailure (Wall.persistedFenceValue . appliedWslConfigRecord . fst <$> applied))
 
 {- | Re-enter the native provider owner's wall in a later invocation. The
 durable record supplies the epoch only after verifying the whole request.

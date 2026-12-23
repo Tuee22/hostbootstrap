@@ -11,6 +11,7 @@ import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeFileName, (</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
@@ -53,7 +54,7 @@ adoptedReverseRestartCase =
                     terminateAndReap
                     ( \probe -> do
                         awaitFile defaultBudget probe readyPath
-                        readFile readyPath >>= (@?= "container-adopted")
+                        readFile' readyPath >>= (@?= "container-adopted")
                         executable <- (root </>) . takeFileName <$> getExecutablePath
                         before <- RecursiveLifecycleSpec.fixtureAuthorityImage root executable
                         contender <- RecursiveLifecycleSpec.runPublicProcess root False "destroy"
@@ -65,9 +66,9 @@ adoptedReverseRestartCase =
                     executable <- (root </>) . takeFileName <$> getExecutablePath
                     image <- RecursiveLifecycleSpec.fixtureAuthorityImage root executable
                     let sessions = filter (Text.isPrefixOf (Text.pack "session.") . fst) image
-                    prior <- readFile (readyPath <> ".sessions")
+                    prior <- readFile' (readyPath <> ".sessions")
                     assertFailure ("restart failed " <> show restarted <> "; sessions at interruption: " <> prior <> "; sessions after restart: " <> show sessions)
-                attempts <- lines <$> readFile (root </> "reverse-attempts")
+                attempts <- lines <$> readFile' (root </> "reverse-attempts")
                 length (filter (== "container") attempts) @?= 1
 
 unknownReverseRestartCase :: TestTree
@@ -78,11 +79,11 @@ unknownReverseRestartCase =
                 RecursiveLifecycleSpec.runPublicProcess root False "up" >>= (@?= ExitSuccess)
                 interrupted <- RecursiveLifecycleSpec.runCrashReverseProcess root
                 assertBool "the interrupted effect must fail" (interrupted /= ExitSuccess)
-                before <- lines <$> readFile (root </> "reverse-attempts")
+                before <- lines <$> readFile' (root </> "reverse-attempts")
                 length (filter (== "container") before) @?= 1
                 restarted <- RecursiveLifecycleSpec.runPublicProcess root False "destroy"
                 assertBool "an unknown effect must refuse recovery" (restarted /= ExitSuccess)
-                after <- lines <$> readFile (root </> "reverse-attempts")
+                after <- lines <$> readFile' (root </> "reverse-attempts")
                 length (filter (== "container") after) @?= 1
 
 boundaryCase :: String -> String -> Maybe [String] -> TestTree
@@ -98,7 +99,7 @@ boundaryCase boundary expectedResult expectedEvents =
                 terminateAndReap
                 ( \probe -> do
                     awaitFile defaultBudget probe readyPath
-                    readFile readyPath >>= (@?= boundary)
+                    readFile' readyPath >>= (@?= boundary)
                 )
             successor <-
                 spawnProcess
@@ -106,14 +107,14 @@ boundaryCase boundary expectedResult expectedEvents =
                     ["--hostbootstrap-recovery-interruption-successor", root, resultPath, boundary]
             waitForProcess successor >>= (@?= ExitSuccess)
             doesFileExist resultPath >>= (@?= True)
-            result <- readFile resultPath
+            result <- readFile' resultPath
             result @?= expectedResult
             case expectedEvents of
                 Nothing -> pure ()
                 Just expected -> do
                     -- A successor that never ran the executor leaves no events file.
                     recorded <- doesFileExist eventsPath
-                    events <- if recorded then lines <$> readFile eventsPath else pure []
+                    events <- if recorded then lines <$> readFile' eventsPath else pure []
                     events @?= expected
 
 terminateAndReap :: ProcessHandle -> IO ()
@@ -132,7 +133,7 @@ awaitFile budget probe path = go budget
         if present
             then do
                 -- Wait for a non-empty read so a zero-length observation cannot race the publisher.
-                contents <- readFile path
+                contents <- readFile' path
                 if null contents then retry remaining else pure ()
             else do
                 exited <- getProcessExitCode probe

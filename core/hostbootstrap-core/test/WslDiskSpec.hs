@@ -30,6 +30,7 @@ import HostBootstrap.Substrate.Provider.Report (ProviderSizingObservation (Recor
 import HostBootstrap.Substrate.Provider.WslDisk
 import qualified SourceGuard
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -202,7 +203,7 @@ storeCases =
 metadataBoundaryCase :: TestTree
 metadataBoundaryCase = testCase "disk metadata exposes no native-identity query or execution seam" $
     SourceGuard.withPackageSourceIn ["src", "HostBootstrap", "Substrate", "Provider"] $ \_ directory -> do
-        source <- readFile (directory </> "WslDisk.hs")
+        source <- readFile' (directory </> "WslDisk.hs")
         mapM_
             ( \name ->
                 assertBool
@@ -223,7 +224,7 @@ metadataBoundaryCase = testCase "disk metadata exposes no native-identity query 
             (SourceGuard.importsModule "HostBootstrap.Ownership.Tape" source)
         SourceGuard.countHaskellIdentifier "publishAbsentRawRecord" source @?= 2
         SourceGuard.countHaskellIdentifier "compareAndSwapProtectedRecord" source @?= 0
-        guest <- readFile (directory </> "GuestVm.hs")
+        guest <- readFile' (directory </> "GuestVm.hs")
         SourceGuard.countHaskellIdentifier "observeWslRegistration" guest @?= 2
         SourceGuard.countHaskellIdentifier "readWslRegistrationKey" guest @?= 0
 

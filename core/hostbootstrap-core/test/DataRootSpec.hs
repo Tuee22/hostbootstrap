@@ -52,6 +52,7 @@ import System.Directory (
     renameDirectory,
  )
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -125,7 +126,7 @@ tests =
                         settled @?= Right Nothing
                         recovered <- expectRight =<< recoverDataRoot row session key path
                         recovered @?= DataRootAlreadyAbsent
-                        content <- readFile (path </> "winner.txt")
+                        content <- readFile' (path </> "winner.txt")
                         content @?= "another process"
             , testCase "the record round-trips through the one canonical codec" $ do
                 let encoded = renderOriginRecord (originRecord OwnedDirectory OriginAbsent)
@@ -227,7 +228,7 @@ tests =
                                         }
                         refused <- releaseDataRoot raced session key acquired
                         expectConflict "clearing a late replacement" refused
-                    content <- readFile (path </> "stranger.txt")
+                    content <- readFile' (path </> "stranger.txt")
                     content @?= "late replacement"
                     after <- readRecordBytes session key
                     after @?= before
@@ -263,7 +264,7 @@ tests =
                     before <- readRecordBytes session key
                     refused <- recoverDataRoot row session key path
                     expectConflict "recovering unbound content" refused
-                    content <- readFile (path </> "stranger.txt")
+                    content <- readFile' (path </> "stranger.txt")
                     content @?= "unattributed content"
                     after <- readRecordBytes session key
                     after @?= before

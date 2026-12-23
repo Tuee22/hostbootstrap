@@ -26,6 +26,7 @@ import Expect (expectRight)
 import HostBootstrap.Ownership.Object
 import qualified SourceGuard
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -318,9 +319,9 @@ clauseTests :: [TestTree]
 clauseTests =
     [ testCase "the constructor owner, importer set and nominal roles stay registered" $
         withCoreSourceRoot $ \packageRoot sourceRoot -> do
-            internalSource <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
-            clauseSource <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Clause.hs")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            internalSource <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
+            clauseSource <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Clause.hs")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             let rows = map (unwords . words) (lines cabalSource)
                 importsInternal name =
                     SourceGuard.importsModule "HostBootstrap.Ownership.Internal" name
@@ -362,7 +363,7 @@ clauseTests =
                 ]
     , testCase "the facade publishes the abstract tokens and their eliminators and nothing else" $
         withCoreSourceRoot $ \_packageRoot sourceRoot -> do
-            clauseSource <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Clause.hs")
+            clauseSource <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Clause.hs")
             exports <-
                 maybe
                     (assertFailure "HostBootstrap.Ownership.Clause has no explicit export list")
@@ -381,7 +382,7 @@ clauseTests =
                     ]
     , testCase "each eliminator discloses exactly what the next clause consumes" $
         withCoreSourceRoot $ \_packageRoot sourceRoot -> do
-            internalSource <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
+            internalSource <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
             -- The tokens have no producer outside the seam, so what is checkable
             -- here is the disclosure each eliminator makes. A continuation rather
             -- than a field selector is the whole mechanism: a token that gains a

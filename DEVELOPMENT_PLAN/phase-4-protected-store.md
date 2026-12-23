@@ -7,7 +7,7 @@
 and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` to
 qualify the stale-version write assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 4d79cbc6f377727185b78fd8d2e037bd781efc32312e7c386e53ad3cfc0bfa19
+**Gate evidence**: 2026-12-22 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes --test-options=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 775b3d51238b0cd26e0d60113f48b81d6d51d2ca9f787c3d13c23bc14f806b4e
 **Evidence covers**: `quality/scopes/4.yaml`
 
 > **Purpose**: Provide the one durable, exclusively entered, versioned record store every later ownership,
@@ -776,6 +776,38 @@ On 2026-12-17 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0
 #### Remaining Work
 
 None.
+
+### Sprint 4.10: Re-run the declared gate after the strict test reads and the interpreter guard [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The documentation reconciliation phase edits its core test sources: it adds the
+interpreter-token guard and replaces every lazy file read in the core and demo test sources with a strict
+read. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its
+`**Evidence covers**` paths no longer matches. Nothing in this phase's behavior changes. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-22 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine at its default soft open-file limit of 524,288, which the run recorded and did not raise. `cabal build all` and `cabal test all` from `core/` passed 6,343 of 6,344 cases in 4,148.69 seconds, with the isolated prefix control in 56.57 seconds and the live-provider component passing; the one case that failed was the focused documentation case, which refused a citation in the then-newly closed text of the documentation reconciliation phase, and after the citation was corrected it passed alone in 71.08 seconds. The covers digest measured before and after the run was unchanged.
+
+From `quality/store-writes/`, `cabal test --offline store-writes-controls --test-show-details=direct` passed (1 case in 13.07 seconds).
+
+#### Remaining Work
+
+None.
+
 
 ## Recorded runs
 

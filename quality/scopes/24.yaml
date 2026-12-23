@@ -29,6 +29,9 @@ cases:
   - demo/hostbootstrap-demo:all default-enabled suites
   - "hostbootstrap-core.Production migration retains and releases its hosted registry record"
   - "hostbootstrap-demo.CommandsSpec.linux-cpu runs the accelerator daemon as an in-cluster pod (no host hook)"
+  - "hostbootstrap-demo.CommandsSpec.a failed host daemon startup quotes the child's own output"
+  - "hostbootstrap-demo.CommandsSpec.the registry bucket credential is in the environment only around its mc run"
+  - "hostbootstrap-demo.CommandsSpec.the VM and Docker waiters report their last readiness failure"
   - "hostbootstrap-demo.QualityRouteSpec.the quality plan runs audit, formatter, linter, readability and build in that order"
   - "hostbootstrap-demo.QualityRouteSpec.every quality step is an exact argument vector in its directory with absolute roots"
   - "hostbootstrap-demo.QualityRouteSpec.the audit mode follows Git metadata and the staged manifest and refuses when neither exists"
@@ -78,7 +81,7 @@ mutations:
 tools:
   - [ghc, "9.12.4"]
   - [cabal, "3.16.1.0"]
-  - [playwright, "1.66.0"]
+  - [playwright, "1.66.1"]
 inputs:
   - demo/src/HostBootstrapDemo/Quality.hs
   - demo/src/HostBootstrapDemo/Journeys.hs

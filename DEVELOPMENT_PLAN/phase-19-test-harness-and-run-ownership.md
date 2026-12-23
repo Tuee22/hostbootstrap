@@ -8,7 +8,7 @@
 from `core/`
 Also run the isolated mutation, journal recovery, receipt and exact repair-selection controls on owned candidates.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases in 170.02 s) ; pass ; covers d86116f96b68cabf003eff38d42e2424e35ef7938a8b7261de5017390d347dca
+**Gate evidence**: 2026-12-22 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, and its dedicated x86_64 Ubuntu 24.04.5 Linux CPU guest with Linux 6.8.0-151, nested KVM and Incus 6.0.0, both with GHC 9.12.4 and Cabal 3.16.1.0 ; workstation `cabal test all --test-show-details=direct --test-options=--hide-successes --test-options=--color=never` from `core/` (6,343 of 6,344 in 4,148.69 s at soft descriptor limit 524,288, the one failure being the focused documentation case that refused a citation in newly closed text and passed alone after the citation was corrected, with the isolated mutation, recovery, receipt, and exact repair-selection controls, plus passing provider and quality components) and guest `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` from `core/` (21 of 21 in 99.68 s at soft descriptor limit 1,024) ; pass ; covers 2f800947dff763f02a59ccb7a41152767d2b6e9eb04c40089c9f9b91f63efaf0
 **Evidence covers**: `quality/scopes/19.yaml` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
@@ -1190,11 +1190,112 @@ On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated 
 
 None.
 
+### Sprint 19.22: Retained Harness providers use the installed release adapter [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Production modules**: `HostBootstrap.Harness.Ownership` (1; cap 3)
+**Sprint budget**: one adapter selection, at most 10 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/harness_workflow.md`
+
+#### Objective
+
+The abandoned Harness sweep releases a root provider when the retained VM step declares its own
+reverse action and the plan proves the exact installed native provider route.
+
+#### Deliverables
+
+The compatibility branch routes only `core:deploy-vm` at adapter revision 1 to the existing
+native provider release. The release still verifies the plan's provider probe, the owned predecessor,
+and the exact prepared generation before touching the provider.
+
+#### Validation
+
+The 2026-12-20 Linux CPU control in Sprint 24.120 reached the recovery adapter selection after its
+terminal guest-bootstrap refusal. The bound Harness lease and live Incus VM remained owned when the
+unavailable adapter refused. Qualify recovery against this exact retained run and re-run the declared gate.
+
+The next public retry deleted the original run's Incus VM through the installed adapter and recorded its
+`core:deploy-vm` generation 1 `released`. Lease `run-4e3ca9de2dc8` reached Closed at version 7 and
+its data root was reclaimed. The command admitted `run-4ec673b08684` for the same case and variant.
+
+The pre-gate covered-source digest measured `af2bf31ade5f21c2b1a1fdcce5825b7538b92705363ab1ce30c822a400f433ab`.
+The recovery-interruption leg started in a separate working-tree mirror on the dedicated Linux CPU guest,
+using the prior gate's soft descriptor limit of 1,048,576.
+
+Six focused lifecycle and recovery cases passed in 76.67 seconds on the native x86_64 workstation,
+including configless release of the retained step-declared provider and the exact acquired-prefix cases.
+The workstation then started `cabal test all` from `core/`.
+
+The guest's first recovery-interruption run passed all 21 cases in 186.96 seconds. The mirror was then
+refreshed to the full-suite candidate and matched the workstation across all 1,592 authored paths at
+`c97f28d2755f0f6d4a9b4d3527a9efe1b157840f6e1480ee99ab682723435cf1` before the confirmation run.
+The final guest command `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
+passed all 21 cases in 192.40 seconds at soft descriptor limit 1,048,576.
+
+The workstation's first full core run completed 6,337 cases in 4,798.36 seconds with three failures.
+The recursive fixture's declared and observed family counts each detected the extra registered scenario.
+The sealed reverse-root source inventory detected the new terminal Down encoding and decoding sites.
+The refused-Up scenario now runs inside the existing Down-to-Destroy fixture under its single conditional
+registration. The source inventory names the added private receipt sites. The affected checks and their
+conditional prerequisites passed, 592 of 592 in 688.24 seconds on native Linux. The recursive family
+recorded the declared 45 Linux row completions. Cabal then started the remaining provider and quality suites
+before the unfiltered confirmation.
+
+The remaining provider component passed with its live lane unrequested. `core-prefix-controls` passed
+1 of 1 in 58.00 seconds and `source-inventory-controls` passed 3 of 3 in 0.02 seconds. The unfiltered
+workstation confirmation started. The final source mirror matched all 1,592 authored paths at
+`f446c09ffa36fdd98acf196f4839031fe1ed11ac2470d50cc3f887cf15e5bd2d` for the guest lane.
+That guest run passed 21 of 21 recovery-interruption cases in 222.36 seconds at soft descriptor limit
+1,048,576.
+
+The workstation's unfiltered confirmation passed all 6,336 core cases in 4,839.19 seconds. The provider
+component and both quality suites passed, including `core-prefix-controls` 1 of 1 in 41.45 seconds and
+`source-inventory-controls` 3 of 3 in 0.02 seconds. The pre- and post-gate covered-source digests were
+both `af2bf31ade5f21c2b1a1fdcce5825b7538b92705363ab1ce30c822a400f433ab`.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.23: Re-run the declared gate after the strict test reads and the interpreter guard [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The documentation reconciliation phase edits the core test sources it covers: it adds the
+interpreter-token guard and replaces every lazy file read in the core and demo test sources with a strict
+read. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its
+`**Evidence covers**` paths no longer matches. Nothing in this phase's behavior changes. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-22 the declared gate ran unchanged. On matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, `cabal test all` from `core/` passed 6,343 of 6,344 cases in 4,148.69 seconds at the default soft open-file limit of 524,288; the one case that failed was the focused documentation case, which refused a citation in the then-newly closed text of the documentation reconciliation phase, and it passed alone in 71.08 seconds after the citation was corrected. The isolated mutation, recovery, receipt and exact repair-selection controls, the live-provider component and the quality components ran inside that run and passed. In the Linux CPU guest, whose soft open-file limit is 1,024, the same `cabal test all` passed all 6,344 cases in 3,991.91 seconds, and the focused recovery-interruption selection passed 21 of 21 in 99.68 seconds. The covers digest measured before and after the runs was unchanged.
+
+#### Remaining Work
+
+None.
+
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
 requires the open qualifications above.
 
+**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases in 170.02 s) ; pass ; covers d86116f96b68cabf003eff38d42e2424e35ef7938a8b7261de5017390d347dca
 **Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s, the mutation, run-evidence and resume groups among them with 43, 38 and 31 cases), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases in 132.26 s) ; pass ; covers 6d73a08eb2cd3a7a24ef7d0cfccc7d0adb320d3a33253cd39005bcef29f9321d
 **Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases) ; pass ; covers a5deec816f85b7051665ca6dc15d68083fea505db2e816b7744e1219f5b4fac7
 

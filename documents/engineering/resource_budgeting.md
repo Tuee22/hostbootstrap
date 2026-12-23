@@ -116,8 +116,8 @@ VM provider cannot be sized as if it kept nothing. The Bare route declares `prov
 validated budget, provider admission, workload fit, and partition run first. The partition identity encodes the two
 overhead forms apart.
 
-Production applies `withProviderWallReservation` nowhere, and the direct-Colima consumer that requires the full
-wall chain (`prepareColimaWallCall`) has no production caller. The core suites exercise the rest.
+The prepared WSL2 provider uses the validated budget and its own durable operation to reserve and
+settle the wall. Cluster work derives its own slice separately.
 
 ## The Budget Field
 

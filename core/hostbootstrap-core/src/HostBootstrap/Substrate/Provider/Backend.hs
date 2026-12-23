@@ -1226,16 +1226,16 @@ runWsl2ProviderProvisionCall backend prepared = case backend of
                         Right acquire -> do
                             outcome <- withOwnedGuestVm spec owner (GuestVm.provisionOwnedWsl2GuestVm authority acquire cfg)
                             pure (Right (ProviderProvisionCallResult (provisionObservation binding outcome)))
-    _ -> pure (Left (invalidBackend "WSL2" "the provision did not select a WSL2 backend"))
+    _ -> pure (Left (wslProviderFailure "provision WSL provider" "the provision did not select a WSL2 backend"))
   where
     authority = ProviderStartProjectionAuthority
     binding = preparedProviderProvisionBinding prepared
     owner = preparedProviderBindingOwner binding
-    budgetFailure detail = Failure (FailureDetail "admit WSL provider wall" (Text.pack (show detail)) DoNotRetry)
+    budgetFailure detail = wslProviderFailure "admit WSL provider wall" (Text.pack (show detail))
     observedEpoch live =
         withLiveProviderWall
             live
-            (\_ _ -> Left (invalidBackend "WSL2" "the wall did not settle a WSL2 lease"))
+            (\_ _ -> Left (wslProviderFailure "admit WSL provider wall" "the wall did not settle a WSL2 lease"))
             (\wall _lease _ -> Right (providerWallEpoch wall))
 
 {- | What one provisioning transaction means, as a total function of its answer.
@@ -2520,7 +2520,7 @@ runRetainedWsl2ProviderReach ::
     IO (Either ReconcileError ())
 runRetainedWsl2ProviderReach authority@ProviderStartProjectionAuthority backend generation step gate apply
     | preDescentStepKey step /= retainedGenerationResourceKey generation =
-        pure (Left (invalidBackend "WSL2" "the reachability step did not select this retained provider"))
+        pure (Left (wslProviderFailure "reach retained WSL provider" "the reachability step did not select this retained provider"))
     | otherwise =
         withRetainedWsl2Generation backend generation (preDescentStepJournalKey step) gate $ \cfg _ _ owner budget owned ->
             awaitWsl (60 :: Int) (GuestVm.reachOwnedWsl2GuestVm authority (asWallFault (apply owner budget)) cfg owned)
@@ -2571,16 +2571,21 @@ withRetainedWsl2Generation ::
     IO (Either ReconcileError ())
 withRetainedWsl2Generation backend (RetainedProviderGeneration plan operation generation) expectedOperation gate run
     | preparedGatePlan gate /= plan || preparedGateOperation gate /= expectedOperation || generation == 0 || preparedGateFence gate == 0 =
-        pure (Left (invalidBackend "WSL2" "the reverse gate did not prepare this retained provider operation"))
+        pure (Left (wslProviderFailure action "the reverse gate did not prepare this retained provider operation"))
     | otherwise = case backend of
         StrongLimaBackend binding cfg spec@(LimaBackendSpec provider envelope _ _)
             | providerKind provider == ProviderWsl2 -> case budgetFromResources envelope of
-                Left failure -> pure (Left (invalidBackend "WSL2" (Text.pack (show failure))))
+                Left failure -> pure (Left (wslProviderFailure action (Text.pack (show failure))))
                 Right budget -> do
                     let owner = providerOriginOwner (ProviderOriginBinding binding plan operation generation)
                     outcome <- withOwnedGuestVm spec owner (run cfg provider envelope owner budget)
-                    pure (Bifunctor.first (retainedProviderFault "reverse retained WSL provider" operation) outcome)
-        _ -> pure (Left (invalidBackend "WSL2" "the retained operation did not select a WSL2 backend"))
+                    pure (Bifunctor.first (retainedProviderFault action operation) outcome)
+        _ -> pure (Left (wslProviderFailure action "the retained operation did not select a WSL2 backend"))
+  where
+    action = "reverse retained WSL provider"
+
+wslProviderFailure :: Text -> Text -> ReconcileError
+wslProviderFailure operation detail = Failure (FailureDetail operation detail DoNotRetry)
 
 asWallFault :: IO (Either ReconcileError value) -> IO (Either ProviderOwnershipFault value)
 asWallFault = fmap (Bifunctor.first (ProviderOwnershipReport . ProviderCommandUnrun . Text.pack . show))

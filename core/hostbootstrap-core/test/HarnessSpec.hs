@@ -131,7 +131,7 @@ import HostBootstrap.Step (
  )
 import qualified HostBootstrap.Teardown as Teardown
 import qualified RecursiveLifecycleSpec
-import ResourceRecordSpec (replaceFrame, withCanonicalReleasedResourceFixture, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, writeRawOpenRevision)
+import ResourceRecordSpec (recordFixtureDisposition, replaceFrame, withCanonicalReleasedResourceFixture, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, writeRawOpenRevision)
 import qualified SourceGuard
 import System.Directory (
     copyFile,
@@ -148,6 +148,7 @@ import System.Directory (
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die, exitSuccess, exitWith)
 import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO (readFile')
 import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
@@ -1498,7 +1499,18 @@ withAbandonedResourceStoreFrom ::
       IO ()
     ) ->
     IO ()
-withAbandonedResourceStoreFrom fixture body =
+withAbandonedResourceStoreFrom = withAbandonedResourceStoreFromJournal Nothing
+
+withAbandonedResourceStoreFromJournal ::
+    Maybe (T.Text, T.Text) ->
+    ((CanonicalPlanSnapshot -> [(T.Text, ByteString)] -> IO ()) -> IO ()) ->
+    ( forall projectId.
+      ProtectedStore ->
+      (RecoveredResourceExecutor -> HarnessRunOwnership (OwnedHarnessRoot projectId)) ->
+      IO ()
+    ) ->
+    IO ()
+withAbandonedResourceStoreFromJournal operation fixture body =
     withSystemTempDirectory "hostbootstrap-abandoned-resource-store" $ \root -> do
         prepared <-
             Fixture.withFixtureInstalledProject $ \project ->
@@ -1511,7 +1523,7 @@ withAbandonedResourceStoreFrom fixture body =
                                     </> T.unpack (Authority.installedProjectName project)
                                 )
                     fixture $ \snapshot records -> do
-                        abandonBoundRunWithResources store project snapshot records
+                        abandonBoundRunWithJournal operation store project snapshot records
                         body store $ \executor ->
                             protectedProjectRunOwnershipWithRecovery
                                 executor
@@ -1532,7 +1544,16 @@ abandonBoundRunWithResources ::
     CanonicalPlanSnapshot ->
     [(T.Text, ByteString)] ->
     IO ()
-abandonBoundRunWithResources store project snapshot records = do
+abandonBoundRunWithResources = abandonBoundRunWithJournal Nothing
+
+abandonBoundRunWithJournal ::
+    Maybe (T.Text, T.Text) ->
+    ProtectedStore ->
+    Authority.InstalledProjectIdentity projectId ->
+    CanonicalPlanSnapshot ->
+    [(T.Text, ByteString)] ->
+    IO ()
+abandonBoundRunWithJournal operation store project snapshot records = do
     swept <- recoverAbandonedHarnessRuns store project resolvesNothing resolvesNothing
     proof <- either (assertFailure . show) pure swept
     outcome <-
@@ -1557,9 +1578,19 @@ abandonBoundRunWithResources store project snapshot records = do
                                     result
                         case bound of
                             Left failure -> pure (Left failure)
-                            Right () -> inModeEntry store $ \session -> do
-                                written <- mapM (writeCanonicalResource session) records
-                                pure (sequence_ written)
+                            Right () -> do
+                                forM_ operation $ \(key, phase) ->
+                                    recordFixtureDisposition
+                                        store
+                                        (Authority.rootAuthorityEpoch (harnessRootAuthority harnessRoot))
+                                        (RecoveryPlan.canonicalPlanSnapshotDigest snapshot)
+                                        key
+                                        "fixture"
+                                        "attempt-without-resource-record"
+                                        phase
+                                inModeEntry store $ \session -> do
+                                    written <- mapM (writeCanonicalResource session) records
+                                    pure (sequence_ written)
             )
     either (assertFailure . show) pure outcome
   where
@@ -1668,7 +1699,7 @@ awaitFile probe path = go (6000 :: Int)
             then do
                 -- The probe writes the path in one call, but wait for a
                 -- non-empty read so a zero-length observation cannot race it.
-                contents <- readFile path
+                contents <- readFile' path
                 if null contents then retry remaining else pure ()
             else do
                 exited <- getProcessExitCode probe
@@ -2048,6 +2079,33 @@ ownershipCases =
             runWithOwnedRun (ownershipFor retryExecutor) (\_ -> pure ()) >>= (@?= Right ((), Nothing))
             expectDisposition firstResource "released"
             expectDisposition secondResource "released"
+    , testCase "abandoned Harness recovery requires records for possible journaled acquisitions" $ do
+        plan <-
+            expectRight $
+                mkStepPlan
+                    [ deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                    , deployKindStep "cluster" (StepFrame "host" "Host") (const (pure StepChanged))
+                    ]
+        let prefix use = withCanonicalResourceFixtureFor plan $ \snapshot records -> do
+                let provider = filter (ByteString.isInfixOf "core:deploy-vm" . snd) records
+                length provider @?= 1
+                use snapshot provider
+        forM_ [Nothing, Just ("core:deploy-kind", "StepObservedTerminal")] $ \recorded ->
+            withAbandonedResourceStoreFromJournal recorded prefix $ \_ ownershipFor -> do
+                selected <- newIORef (0 :: Int)
+                let executor = RecoveredResourceExecutor $ \_ target (request :| rest) acknowledge -> do
+                        recoveredFrameTargetName target @?= "host"
+                        assertBool "the unreadied cluster entered recovery" (null rest)
+                        modifyIORef' selected (+ 1)
+                        acknowledge (recoveredRequestRecordKey request) (recoveredRequestSuccessor request)
+                runWithOwnedRun (ownershipFor executor) (\_ -> pure ()) >>= (@?= Right ((), Nothing))
+                readIORef selected >>= (@?= 1)
+        withAbandonedResourceStoreFromJournal (Just ("core:deploy-kind", "Committed")) prefix $ \_ ownershipFor -> do
+            let executor = fixtureRecoveredResourceExecutor (\_ -> assertFailure "an incomplete acquired prefix entered recovery")
+            attempted <- runWithOwnedRun (ownershipFor executor) (\_ -> assertFailure "an incomplete acquired prefix admitted the successor")
+            case attempted of
+                Left reason -> assertBool reason ("resource record set membership differs from the snapshot" `isInfixOf` reason)
+                Right _ -> assertFailure "a journaled resource with no record was accepted"
     , testCase "a missing or corrupted project config yields the same abandoned resource release" $
         forM_ [Nothing, Just "this is deliberately no longer valid config"] $ \replacementConfig ->
             withAbandonedResourceOwnership False replacementConfig $ \config observed _refusing ownership -> do
@@ -2061,7 +2119,7 @@ ownershipCases =
                                 assertBool "the recovered successor preserves the production config" $
                                     "a production config already exists" `isInfixOf` refusal
                             Right _ -> assertFailure "the successor overwrote the production config"
-                        readFile config >>= (@?= contents)
+                        readFile' config >>= (@?= contents)
                         removeFile config
                         retried <- runWithOwnedRun ownership (\_ -> pure ())
                         retried @?= Right ((), Nothing)
@@ -2296,7 +2354,7 @@ ownershipCases =
                         case outcome of
                             Left raised -> fromException raised @?= Just ThreadKilled
                             Right other -> assertFailure ("the cancellation was not rethrown: " <> show other)
-                        readFile (generation </> "checkpoint") >>= (@?= "resume")
+                        readFile' (generation </> "checkpoint") >>= (@?= "resume")
                         observed <-
                             expectRight
                                 =<< withProtectedEntry
@@ -2315,7 +2373,7 @@ ownershipCases =
                         fmap protectedRecordBytes observed @?= Just original
                         let reverseOwned = fixtureRecoveredResourceExecutor $ \frame -> do
                                 frame @?= "host"
-                                readFile (generation </> "checkpoint") >>= (@?= "resume")
+                                readFile' (generation </> "checkpoint") >>= (@?= "resume")
                                 pure (Right ())
                         runWithOwnedRun (makeOwnership reverseOwned) (const (pure ())) >>= (@?= Right ((), Nothing))
                         doesDirectoryExist generation >>= (@?= False)
@@ -2465,7 +2523,7 @@ ownershipCases =
                     self
                     ["--hostbootstrap-harness-abandon-probe", root, readyPath]
             awaitFile probe readyPath
-            configPath <- readFile readyPath
+            configPath <- readFile' readyPath
             terminateProcess probe
             _ <- waitForProcess probe
             -- Exactly the reproduced state: the config the dead run generated is
@@ -2488,7 +2546,7 @@ ownershipCases =
                         ("already exists" `isInfixOf` reason)
                 Right result ->
                     assertFailure ("a production config must refuse the run: " ++ show result)
-            readFile configPath >>= (@?= "-- an operator's production config\n")
+            readFile' configPath >>= (@?= "-- an operator's production config\n")
             removeFile configPath
     , -- The second half of the same reproduction: with the config removed by
       -- hand the sweep did run, correctly classified the leftover as *bound*,
@@ -2506,7 +2564,7 @@ ownershipCases =
                     self
                     ["--hostbootstrap-harness-bound-abandon-probe", root, readyPath]
             awaitFile probe readyPath
-            runId <- readFile readyPath
+            runId <- readFile' readyPath
             terminateProcess probe
             _ <- waitForProcess probe
             -- The predecessor's state is still present when the successor starts.
@@ -2591,7 +2649,7 @@ ownershipCases =
                 mapM
                     ( \n -> do
                         present <- doesFileExist (reasonFile n)
-                        if present then readFile (reasonFile n) else pure ""
+                        if present then readFile' (reasonFile n) else pure ""
                     )
                     [1 :: Int .. 4]
             length (filter (not . null) reasons) @?= 3
@@ -2663,7 +2721,7 @@ representationCases =
         let packageRoot = root </> "core" </> "hostbootstrap-core"
         description <- SourceGuard.readPackageDescription
         harnessPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Harness"
-        harness <- readFile harnessPath
+        harness <- readFile' harnessPath
         mapM_
             (\name -> SourceGuard.countHaskellIdentifier name harness @?= 0)
             ["caseWeight", "caseIndivisible"]

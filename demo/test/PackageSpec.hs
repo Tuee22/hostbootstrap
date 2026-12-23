@@ -14,6 +14,7 @@ import Data.Maybe (fromMaybe)
 import RootSelection (consumerPath, requireConsumerRoot)
 import SourceGuard (countHaskellIdentifier, countHaskellTokenSequence, listHaskellSources, readHaskellSources)
 import System.FilePath (dropExtension, makeRelative, splitDirectories, takeFileName)
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 
@@ -322,10 +323,10 @@ replaceText needle replacement haystack = go haystack
 liveFacts :: IO PackageFacts
 liveFacts = do
     root <- requireConsumerRoot
-    cabal <- readFile (consumerPath root ["hostbootstrap-demo.cabal"])
+    cabal <- readFile' (consumerPath root ["hostbootstrap-demo.cabal"])
     sourceModules <- moduleNamesUnder (consumerPath root ["src"])
     testSources <- listTopLevelTestModules (consumerPath root ["test"])
-    entry <- readFile (consumerPath root ["test", "Spec.hs"])
+    entry <- readFile' (consumerPath root ["test", "Spec.hs"])
     pure
         PackageFacts
             { factCabal = cabal

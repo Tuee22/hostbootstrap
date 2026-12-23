@@ -775,10 +775,14 @@ canonical adapter wire. The receiver admits only an independently verified, one-
 handoff with the same project, store, broker generation, plan, edge, payload, and phase; child frames never
 receive the signing key or ordinary config handoff.
 
-If an abandoned bound run has resource records, the sweep rehydrates the complete snapshot-owned set. The
-production ownership bracket runs the verified reverse adapter for each local resource and uses an
-authenticated recovery handoff for each child batch. The forest visits child frames before their parents and
-skips released tombstones.
+If an abandoned bound run has resource records, the sweep rehydrates them against the snapshot. A
+snapshot member may be absent when the verified journal of its root or child plan shows that its
+owning node was never offered or recorded only a terminal step refusal. Successful and unresolved
+operations require their resource records. The ownership bracket runs the verified reverse adapter
+for each local resource and uses an authenticated recovery handoff for each child batch. A retained
+root VM step with a declared reverse action releases through the installed provider adapter when its
+canonical provider probe and protected generation agree. The forest visits child frames before their
+parents and skips released tombstones.
 The sweep requires the observed successor to match the exact requested release. Under the current
 broker it publishes that successor only while the protected row still holds the exact predecessor,
 or verifies the same successor during replay. An unresolved child stops the sweep and retains the lease, mode,

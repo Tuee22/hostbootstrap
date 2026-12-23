@@ -17,6 +17,7 @@ import ProjectNodeIdentitySpec (duplicateIdentitiesRefused)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -277,7 +278,7 @@ observationCases =
         let packageRoot = root </> "core" </> "hostbootstrap-core"
         description <- SourceGuard.readPackageDescription
         sourcePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Step"
-        source <- readFile sourcePath
+        source <- readFile' sourcePath
         -- Token-level: a qualified, aliased, or SOURCE import is still an import, and a
         -- commented or quoted mention is not one.
         let harnessImports = [name | name <- SourceGuard.haskellImports source, isHarnessModule name]

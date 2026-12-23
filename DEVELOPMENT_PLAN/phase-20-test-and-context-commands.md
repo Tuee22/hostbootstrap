@@ -7,7 +7,7 @@
 groups inside a realized linux-cpu host
 Also check mandatory quality dispatch and phase-authorized full versus exact-case execution through the public entry.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-18 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s), then focused `CLISpec` (168 cases in 156.03 s) and `ContextSpec` (130 cases in 5.32 s) with `--test-options='--pattern <spec>'` ; pass ; covers 7b4a7be93b1cded15aafe2b34ff242e402024a1ebf500649f6eab540847c3644
+**Gate evidence**: 2026-12-22 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at its default 1,024 (6,344 of 6,344 cases in 3,991.91 s), then focused `CLISpec` (168 cases in 152.48 s) and `ContextSpec` (130 cases in 5.43 s) with `--test-options='--pattern <spec>'` ; pass ; covers 5a1a17feee9d4c76ecf360c3dd424322d41dcfc820dd58d920899e8a44c4bde7
 **Evidence covers**: `quality/scopes/20.yaml`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -967,6 +967,36 @@ On 2026-12-18 the declared gate ran unchanged on this desktop and its dedicated 
 #### Remaining Work
 
 None.
+
+### Sprint 20.25: Re-run the declared gate after the strict test reads and the interpreter guard [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The documentation reconciliation phase edits the core test sources it covers: it adds the
+interpreter-token guard and replaces every lazy file read in the core and demo test sources with a strict
+read. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its
+`**Evidence covers**` paths no longer matches. Nothing in this phase's behavior changes. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-22 the declared gate ran unchanged in the Linux CPU guest, whose soft open-file limit is the Ubuntu default of 1,024 and was not raised. `cabal test all` from the guest's `core/` passed all 6,344 cases in 3,991.91 seconds, then the focused CLISpec selection passed 168 cases in 152.48 seconds and the focused ContextSpec selection passed 130 cases in 5.43 seconds. Mandatory quality dispatch and phase-authorized full versus exact-case execution through the public entry ran inside those suites. On the desktop the same suite passed 6,343 of 6,344 in 4,148.69 seconds, the one failure being a documentation citation corrected and re-run alone. The covers digest measured before and after the runs was unchanged.
+
+#### Remaining Work
+
+None.
+
 
 ## Recorded runs
 

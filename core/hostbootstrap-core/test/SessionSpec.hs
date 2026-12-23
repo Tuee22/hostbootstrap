@@ -207,6 +207,7 @@ import System.Directory (
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitSuccess, exitWith)
 import System.FilePath (takeDirectory, (</>))
+import System.IO (readFile')
 import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
@@ -378,7 +379,7 @@ readWord64 raw = case reads raw of
 readReasonIfPresent :: FilePath -> IO String
 readReasonIfPresent path = do
     present <- doesFileExist path
-    if present then readFile path else pure ""
+    if present then readFile' path else pure ""
 
 tests :: TestTree
 tests =
@@ -3271,8 +3272,8 @@ phaseVocabularyParity =
         description <- SourceGuard.readPackageDescription
         reconcilePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Reconcile"
         sessionPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Session"
-        reconcileSource <- readFile reconcilePath
-        sessionSource <- readFile sessionPath
+        reconcileSource <- readFile' reconcilePath
+        sessionSource <- readFile' sessionPath
         produced <- expect (SourceGuard.nullaryDataConstructorNames "PersistedJournalPhase" reconcileSource)
         recorded <- expect (SourceGuard.nullaryDataConstructorNames "RecordedPhase" sessionSource)
         let allNames = map (Text.unpack . fst) recordedPhaseRows

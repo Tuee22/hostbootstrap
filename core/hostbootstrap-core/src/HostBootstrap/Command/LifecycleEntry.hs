@@ -37,6 +37,7 @@ where
 import Control.Concurrent.MVar (MVar, newMVar, readMVar)
 import Control.Exception (SomeException, displayException, finally, fromException, mask, onException)
 import Control.Exception.Safe (try)
+import Control.Monad (join, unless)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.Except (ExceptT (ExceptT), runExceptT, throwE)
 import Crypto.Random (getRandomBytes)
@@ -44,6 +45,7 @@ import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (find)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -259,7 +261,7 @@ import HostBootstrap.Lifecycle.Plan (
     withRootClusterObjectProbeDescriptionKernel,
     withRootProviderProbeDescriptionKernel,
  )
-import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation, preparedGatePlan, preparedGateSession)
 import HostBootstrap.Lifecycle.Prepared.Internal (
     GateCallDigest (GateCallDigest),
     GateOperationKey (GateOperationKey),
@@ -278,6 +280,7 @@ import HostBootstrap.Lifecycle.Rooted (
     newForwardRootedOperationJournalKernel,
     newRootedOperationJournalKernel,
     observeRootedClusterObjectKernel,
+    observeRootedProviderGenerationInEntryKernel,
     observeRootedResourceInEntryKernel,
     preflightLegacyRootedRetryCatalogKernel,
     prepareRootedOperationJournalKernel,
@@ -423,13 +426,16 @@ import HostBootstrap.Protected (
     recordVersionWord,
     withProtectedEntry,
  )
+import HostBootstrap.Reconcile (ReconcileError)
+import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
 import HostBootstrap.Registry (discoverHostRegistryAuth)
 import HostBootstrap.Step (
     BoundRecoveryObservation,
+    ProviderProbeDescription (Wsl2ProviderProbe),
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
     RecoveryObserver,
     Step,
-    TeardownAction (DeleteCluster, DeleteFrame, ReachFrame, ReleaseResource),
+    TeardownAction (DeleteCluster, DeleteFrame, ReachFrame, ReleaseResource, StopFrame),
     boundRecoveryObservationResult,
     observeStepRecovery,
     recoveryObserverIdentity,
@@ -443,7 +449,17 @@ import HostBootstrap.Substrate.Provider (
     selectProviderKind,
  )
 import HostBootstrap.Substrate.Provider.Alias (observeRootedAlias)
-import HostBootstrap.Substrate.Provider.Backend (observePlannedRootShare, rootedAliasTarget)
+import HostBootstrap.Substrate.Provider.Backend (
+    RetainedProviderGeneration (RetainedProviderGeneration),
+    StrongProviderBackend,
+    discoverStrongProviderBackend,
+    observePlannedRootShare,
+    rootedAliasTarget,
+    rootedProviderBackendSpec,
+    runRetainedWsl2ProviderDelete,
+    runRetainedWsl2ProviderReach,
+    runRetainedWsl2ProviderStop,
+ )
 import HostBootstrap.Teardown (
     DescentWork,
     LocalWork,
@@ -464,6 +480,7 @@ import HostBootstrap.Teardown (
     nestedPreDescentRefusal,
     nextTeardownWork,
     openTeardownForest,
+    preDescentStepFrame,
     preDescentStepJournalKey,
     preDescentStepKey,
     renderTeardownObservations,
@@ -491,6 +508,7 @@ import HostBootstrap.Teardown.Internal (
     withReverseDescentLiftContextKernel,
     withReverseDescentProcessInputsKernel,
  )
+import HostBootstrap.Wsl2.GlobalWall.Windows (reacquireCurrentUserWslProviderWall)
 import System.IO (hPutStrLn, stderr)
 
 {- | The exact root lifecycle leaf consumed by the fixed root interpreters.
@@ -1887,23 +1905,28 @@ runRootProjectReverseLifecycleEntryWithReach prepareReach cfg self scope loadSig
             Right action -> fmap (either (Left . Text.unpack) Right) action
       where
         runReach :: ProtectedStore -> PreDescentStep scope planId rootFrame verb -> IO TeardownOutcome
-        runReach store pre = case prepareReach plan pre of
-            Nothing -> runPreDescentReachability cfg pre
-            Just perform -> do
-                admitted <- reauthorize
-                case admitted of
-                    Left failure -> pure (TeardownFailed (Text.unpack (Authority.authorityErrorMessage failure)))
-                    Right authority ->
-                        runPreparedRootJournal
-                            store
-                            root
-                            plan
-                            (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
-                            (\protected sessionName -> recordRootReachSessionKernel protected root plan authority cursor pre sessionName)
-                            (lifecycleCursorFrame cursor)
-                            (preDescentStepJournalKey pre)
-                            ReachFrame
-                            perform
+        runReach store pre = case prepareRootWslProviderReach cfg store plan pre of
+            Just perform -> journalReach store pre perform
+            Nothing -> case prepareReach plan pre of
+                Nothing -> runPreDescentReachability cfg pre
+                Just perform -> journalReach store pre perform
+
+        journalReach :: ProtectedStore -> PreDescentStep scope planId rootFrame verb -> (PreparedGate -> IO TeardownOutcome) -> IO TeardownOutcome
+        journalReach store pre perform = do
+            admitted <- reauthorize
+            case admitted of
+                Left failure -> pure (TeardownFailed (Text.unpack (Authority.authorityErrorMessage failure)))
+                Right authority ->
+                    runPreparedRootJournal
+                        store
+                        root
+                        plan
+                        (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
+                        (\protected sessionName -> recordRootReachSessionKernel protected root plan authority cursor pre sessionName)
+                        (lifecycleCursorFrame cursor)
+                        (preDescentStepJournalKey pre)
+                        ReachFrame
+                        perform
 
         runPreparedRootLocal :: ProtectedStore -> LocalWork scope planId rootFrame verb -> IO TeardownOutcome
         runPreparedRootLocal store local = do
@@ -1930,7 +1953,11 @@ runRootProjectReverseLifecycleEntryWithReach prepareReach cfg self scope loadSig
                                 (lifecycleCursorFrame cursor)
                                 (localWorkKey local)
                                 (localWorkAction local)
-                                (\gate -> runLocal plan gate local)
+                                ( maybe
+                                    (\gate -> runLocal plan gate local)
+                                    id
+                                    (prepareRootWslProviderRelease cfg store plan (lifecycleCursorFrame cursor) (localWorkKey local) (localWorkAction local))
+                                )
 
         launch ::
             forall parentFrame childFrame.
@@ -1998,6 +2025,89 @@ runRootProjectReverseLifecycleEntryWithReach prepareReach cfg self scope loadSig
                     pure $ maybe (Left "reverse child returned without verified subtree settlement") Right settled
 
     refused owner = pure (Left ("reverse lifecycle: " ++ owner ++ " is not a root reverse entry"))
+
+prepareRootWslProviderReach ::
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    PreDescentStep scope planId frame verb ->
+    Maybe (PreparedGate -> IO TeardownOutcome)
+prepareRootWslProviderReach cfg store plan step =
+    prepareRootWslProvider cfg store plan (preDescentStepFrame step) (preDescentStepKey step) (preDescentStepJournalKey step) False $
+        \backend generation gate ->
+            runRetainedWsl2ProviderReach
+                ProviderStartProjectionAuthority
+                backend
+                generation
+                step
+                gate
+                (reacquireCurrentUserWslProviderWall ProviderStartProjectionAuthority)
+
+prepareRootWslProviderRelease ::
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    Text ->
+    Text ->
+    TeardownAction ->
+    Maybe (PreparedGate -> IO TeardownOutcome)
+prepareRootWslProviderRelease cfg store plan frame operation action = case action of
+    StopFrame -> prepareRootWslProvider cfg store plan frame operation operation False (runRetainedWsl2ProviderStop ProviderStartProjectionAuthority)
+    DeleteFrame -> prepareRootWslProvider cfg store plan frame operation operation True (runRetainedWsl2ProviderDelete ProviderStartProjectionAuthority)
+    _ -> Nothing
+
+{- | Select the WSL row from the admitted root plan. The protected resource
+record supplies the generation and the new journal gate authorizes the effect.
+-}
+prepareRootWslProvider ::
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    Text ->
+    Text ->
+    Text ->
+    Bool ->
+    (forall backendId. StrongProviderBackend backendId -> RetainedProviderGeneration -> PreparedGate -> IO (Either ReconcileError ())) ->
+    Maybe (PreparedGate -> IO TeardownOutcome)
+prepareRootWslProvider cfg store plan frame operation journalKey deleting transact = do
+    node <- find matches (forward plan)
+    (identity, description) <- either (const Nothing) Just $ do
+        (identity, _) <- plannedRootProbeIdentitiesKernel plan node operation
+        description <- withRootProviderProbeDescriptionKernel plan identity id
+        pure (identity, description)
+    case description of
+        Wsl2ProviderProbe{} -> Just (runWsl identity description)
+        _ -> Nothing
+  where
+    matches node = plannedStepFrameId node == frame && Text.pack (operationKeyText (plannedStepOperationKey node)) == operation
+    runWsl identity description gate = do
+        let (digest, recordFrame, resource, _) = rootProbeIdentityCoordinatesKernel identity
+        result <- runExceptT $ do
+            unless
+                ( preparedGatePlan gate == digest
+                    && preparedGateOperation gate == journalKey
+                    && preparedGateFence gate > 0
+                    && not (Text.null (preparedGateSession gate))
+                )
+                (throwE "the prepared root operation names another retained WSL provider call")
+            observed <- lift $ withProtectedEntry store $ \protected ->
+                Right
+                    <$> runExceptT
+                        ( do
+                            row <- ExceptT (observeRootedResourceInEntryKernel protected recordFrame digest resource)
+                            if deleting && rootedProbeRecordReleasedKernel identity row
+                                then pure Nothing
+                                else Just <$> ExceptT (observeRootedProviderGenerationInEntryKernel protected identity row)
+                        )
+            generation <- either (throwE . protectedErrorMessage) (either throwE pure) observed
+            case generation of
+                Nothing -> pure ()
+                Just current -> do
+                    backendSpec <- either (throwE . Text.pack . show) pure (rootedProviderBackendSpec cfg description)
+                    resolved <- lift $ discoverStrongProviderBackend cfg backendSpec $ \backend ->
+                        transact backend (RetainedProviderGeneration digest resource current) gate
+                    either (throwE . Text.pack . show) pure (join resolved)
+        pure (either (TeardownFailed . Text.unpack) (const TeardownReleased) result)
 
 -- | A container uses its image entry point; a VM needs the installed binary path.
 targetBinaryFor :: SelfRef -> LiftContext -> Text
@@ -2401,7 +2511,11 @@ runRootForwardCoordinator cfg self scope loadSigningKey loadActivationSigningKey
                         (lifecycleCursorFrame cursor)
                         (localWorkKey local)
                         (localWorkAction local)
-                        (\gate -> runFailedLocal gate local)
+                        ( maybe
+                            (\gate -> runFailedLocal gate local)
+                            id
+                            (prepareRootWslProviderRelease cfg store plan (lifecycleCursorFrame cursor) (localWorkKey local) (localWorkAction local))
+                        )
                 )
                 (\_ descent -> launchFailed broker runtime failedAuthority descent)
                 ( \key outcome -> case outcome of

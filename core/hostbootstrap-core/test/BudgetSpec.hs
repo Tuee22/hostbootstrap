@@ -75,6 +75,7 @@ import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -618,7 +619,7 @@ tests =
         , testCase "storage policy has one declaration vocabulary across all libraries" $
             -- DEVELOPMENT_PLAN/rationale.md: "Storage ceilings have one policy".
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- SourceGuard.readLibrarySources packageRoot description
                 forM_ sources $ \(name, path, source) ->
                     forM_ ["StorageWallMechanism", "StorageWallUnsupported"] $ \identifier ->

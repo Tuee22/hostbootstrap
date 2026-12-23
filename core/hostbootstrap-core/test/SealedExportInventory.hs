@@ -71,7 +71,7 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Cluster.Backend"
         , "StrongClusterBackend, discoverStrongClusterBackend, runClusterReconcileCall, "
-            <> "releaseRetainedCluster, releaseRetainedClusterFenced, runRecoveredKindDelete, releaseHostedRegistryDeployment, withPreparedReadyRegistryDeployment, runClusterCordonCall, ClusterStatusObservation (..), runClusterStatusCall, runRetainedClusterStatusCall, "
+            <> "releaseRetainedCluster, releaseRetainedClusterFenced, retainedClusterPlan, runRecoveredKindDelete, releaseHostedRegistryDeployment, withPreparedReadyRegistryDeployment, runClusterCordonCall, ClusterStatusObservation (..), runClusterStatusCall, runRetainedClusterStatusCall, "
             <> "classifyClusterStatus, runClusterReadinessCall, registerClusterRuntimeDependencyPackage, "
             <> "withFreshClusterRuntimeDependency, PreparedChartWorkload, describeChartWorkloadEffect, withPreparedActivatedChartWorkload, "
             <> "runChartWorkloadCall, runChartWorkloadCleanupCall, "
@@ -579,7 +579,7 @@ pinnedExportLists =
             <> "OldPermitsFenced, oldPermitsFencedPlanDigest, oldPermitsFencedFrom, oldPermitsFencedTo, "
             <> "oldPermitsFencedOperations, oldPermitsFencedMembers, fenceOldPermits, ManifestSession, manifestSessionId, "
             <> "manifestSessionIsOpen, manifestSessionGeneration, manifestSessionOperations, VerifiedSessionManifest, manifestPlanDigest, "
-            <> "manifestSessions, manifestOperationCount, verifySessionManifest, RecoveredSessionGenerations, withVerifiedRecoveredSessionGenerationsKernel, publishRecoveredSessionGenerationsKernel, verifyNoUnknownSessionOperations, UnresolvedOperation, unresolvedOperationFields, unresolvedOperationAttempt, findUnresolvedSessionOperations, describeUnresolvedRefusal, RecoveryVerdict (..), recordRecoveryObservation, reconcileAbandonedRootedReleaseKernel, prepareMigrationRootReleaseKernel, readManifestOperationPhase, readAbandonedRootedReleaseCoordinatesKernel, readLegacyRootedTerminalAttemptKernel, readCommittedResourceDispositions, sourceSessionCommitment, sourceSessionCommitmentFromManifestKernel, RecoveredOperation (..), "
+            <> "manifestSessions, manifestOperationCount, verifySessionManifest, RecoveredSessionGenerations, withVerifiedRecoveredSessionGenerationsKernel, publishRecoveredSessionGenerationsKernel, verifyNoUnknownSessionOperations, UnresolvedOperation, unresolvedOperationFields, unresolvedOperationAttempt, findUnresolvedSessionOperations, describeUnresolvedRefusal, RecoveryVerdict (..), recordRecoveryObservation, reconcileAbandonedRootedReleaseKernel, prepareMigrationRootReleaseKernel, readManifestOperationPhase, readAbandonedRootedReleaseCoordinatesKernel, readLegacyRootedTerminalAttemptKernel, readCommittedResourceDispositions, readPotentialResourceAcquisitions, sourceSessionCommitment, sourceSessionCommitmentFromManifestKernel, RecoveredOperation (..), "
             <> "InterpretedRecovery, interpretedRecoveryPlanDigest, interpretedRecoverySessions, "
             <> "interpretedRecoveryOperations, interpretRecordedSessions, RehydratedResourceSet, "
             <> "RehydratedResourceHandle, RehydratedOwnershipReceipt, RehydratedReleasedTombstone, "
@@ -658,7 +658,7 @@ pinnedExportLists =
         ( "HostBootstrap.Ownership.Tape"
         , "RecordSubject (..), RecordTape, recordTape, StoredOriginRecord, storedOriginRecord, storedRecordVersion, "
             <> "readStoredRecordUnder, publishFreshRecord, publishBoundRecord, forgetRecord, forgetRecordAtVersion, "
-            <> "readRecordUnder, readVersionedRecordUnder, readRawRecordUnder, publishAbsentRawRecord, OwnershipCarrier (..), carryClause, carryClauseFault,"
+            <> "readRecordUnder, readVersionedRecordUnder, readRawRecordUnder, publishAbsentRawRecord, replaceRawRecordAtVersion, forgetRawRecordAtVersion, OwnershipCarrier (..), carryClause, carryClauseFault,"
         )
     ,
         ( "HostBootstrap.Ownership.Windows"
@@ -935,7 +935,7 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Wsl2.GlobalWall.Windows"
         , "windowsGlobalWallSupported, applyCurrentUserGlobalWall, restoreCurrentUserGlobalWall, "
-            <> "applyCurrentUserGlobalWallObserved, withWslProviderWallSettlement, restoreCurrentUserWslProviderWall, restoreWslProviderWallAt,"
+            <> "applyCurrentUserGlobalWallObserved, reacquireCurrentUserWslProviderWall, withWslProviderWallSettlement, restoreCurrentUserWslProviderWall, restoreWslProviderWallAt,"
         )
     ,
         ( "HostBootstrap.Build"

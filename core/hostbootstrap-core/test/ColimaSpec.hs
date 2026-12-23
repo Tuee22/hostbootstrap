@@ -201,6 +201,7 @@ import System.Directory (
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (searchPathSeparator, takeDirectory, (</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Info (arch, os)
@@ -2422,7 +2423,7 @@ tests =
                                 case cleaned of
                                     Left (ColimaMutationOwnershipRefused (OwnershipConflict _)) -> pure ()
                                     other -> assertFailure ("expected stored-parent identity refusal, got " ++ show other)
-                                readFile (home </> "foreign.txt") >>= (@?= "foreign namespace bytes")
+                                readFile' (home </> "foreign.txt") >>= (@?= "foreign namespace bytes")
                                 doesDirectoryExist (root </> "parked-owned-home") >>= (@?= True)
                                 retained <- withColimaOwnershipEntry root profileName $ \session keys ->
                                     readProtectedRecord session (colimaHomeKey keys)
@@ -5181,7 +5182,7 @@ readEveryTestFile directory = do
 
 strictReadFile :: FilePath -> IO String
 strictReadFile path = do
-    contents <- readFile path
+    contents <- readFile' path
     seq (length contents) (pure contents)
 
 validProcessId :: String -> Bool

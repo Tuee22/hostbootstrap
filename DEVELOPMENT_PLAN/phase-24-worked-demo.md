@@ -12,6 +12,7 @@ from `demo/`, the complete host static gate (§ JJ), and live
 inside the universal `linux-cpu` realization on one supported outer host
 Also validate the independently selected demo docs and code gate, generated-output hygiene, approved mutation and full browser journey receipts after test init.
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-22 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0, Docker 29.10.1) and the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, 10 vCPUs, 31 GiB, nested KVM, Incus, Docker 29.1.3, published cpu amd64 base sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08) ; `cabal build all` and `cabal test hostbootstrap-demo-test` from `demo/` (407 of 407 in 26.53 s), `cabal test all` from guest `core/` (6,344 of 6,344 in 3,991.91 s) and from guest `demo/` at the soft open-file limit 1,024, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` (463 tests) from the guest repository root, and on the guest `hostbootstrap run -- project up` (2 h 3 min), `hostbootstrap run -- project down` (25 s), `hostbootstrap run -- project destroy` (51 s) and `hostbootstrap run -- test run --gate worked-demo all` reporting 10 of 10 passed in 7 h 33 min, after which no demo VM, container or Kind cluster remained ; pass ; covers 7ba10d6ef579a81f84929fa7ea3e89b87017b56ca38fd43005046f2faa6f00e1
 **Evidence covers**: `quality/scopes/24.yaml` `.dockerignore` `.hlint.yaml` `core/cabal.project` `core/hostbootstrap-core/app` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/src` `core/hostbootstrap-core/test` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md` `demo/README.md` `demo/app` `demo/cabal.project` `demo/chart` `demo/docker` `demo/documents` `demo/hostbootstrap-demo.cabal` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/routed.ts` `demo/playwright/tests` `demo/quality` `demo/src` `demo/test` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `fourmolu.yaml` `hostbootstrap` `pyproject.toml` `quality/policy/readability.json` `tests`
 
 > **Purpose**: Be the real consumer that proves the library composes — a complete application with its own
@@ -4242,13 +4243,10 @@ retained; a provider that was never created admits no guest descent, guest clean
 
 - The Incus branch opens through the retained ownership record, with no caller-supplied generation or
   owner, exactly as its stop and delete peers do.
-- The Lima/WSL2 branch admits a present instance of the managed name (`substrateExists` finds `providerVmId`
-  in the provider's list output; unlike the Incus branch it consults no retained ownership record) before using
-  the plan's reboot-ready effects and the forward path's readiness probe; an absent instance never reaches a
-  start effect.
-- On WSL2 the reachability branch re-acquires the global wall from `planProviderProvision`'s wall effects and
-  runs `applyReconcileCordon` before starting the distribution, exactly as `runVmUp`'s existing-instance path
-  does, so a destroy descent after `project down` runs inside the project's cordon.
+- The Lima branch admits a present instance of the managed name before using the plan's reboot-ready effects
+  and the forward path's readiness probe.
+- WSL2 settles the wall in the prepared root reachability call before starting the distribution, so a destroy
+  descent after `project down` runs inside the project's cordon.
 - The non-Incus stop branch observes its outcome: after the stop effects it probes the running state and
   returns `TeardownFailed` when the frame still runs, rather than reporting `TeardownReleased` unobserved.
 - A failed forward before provider creation performs no guest descent or guest cleanup, and the Harness lease
@@ -4309,7 +4307,7 @@ and daemon state. This proves the actual absent-Lima callback without allocating
 Harness lease; it does not claim full capacity-refusal recovery or a traced guest-command count.
 
 Closure requires, beyond the cases above: a `CommandsSpec` case over a pure WSL2 reachability plan asserting
-the wall effects and `applyReconcileCordon` precede the reboot-start effects, matching `runVmUp`'s
+the wall effects and cordon reconcile precede the reboot-start effects, matching `runVmUp`'s
 existing-instance order; a `CommandsSpec` case over a pure stop-outcome decision returning `TeardownFailed`
 when the post-stop running probe still observes the frame and `TeardownReleased` only when it does not; the
 `CommandsSpec` existence-probe decision rows under Remaining Work; the complete demo gate; and the two live
@@ -4317,9 +4315,8 @@ runs below, each recorded here with its host, date, and terminal state.
 
 **2026-12-08 — reachability cordon, observed stop, and no-distribution probe landed; live runs still owed.**
 In `demo/src/HostBootstrapDemo/Commands.hs`, `demoProviderReverse`'s `ReachFrame` branch now runs
-`runExistingFrameSteps` over `demoProviderReachSteps`: on WSL2 the wall effects of `planProviderProvision`, then
-`applyReconcileCordon`, then the start effects; `runVmUp`'s existing-instance path reads the same
-`existingFrameSteps` order. The non-Incus stop branch observes the outcome through `providerFrameRunning` (WSL2's
+the existing-frame effect plan: on WSL2 the wall effects of `planProviderProvision`, then
+the cordon reconcile, then the start effects. The non-Incus stop branch observes the outcome through `providerFrameRunning` (WSL2's
 running-member probe, Lima's `statusVMArgs` listing) and `demoProviderStopOutcome` returns `TeardownFailed` when the
 frame still runs. `substrateExists` decides through the pure `providerExistenceDecision`, which maps a non-zero exit
 that `wslReportsNoInstalledDistributions` recognises to absent and keeps every other non-zero exit a refusal.
@@ -6819,122 +6816,44 @@ which stays in the execution chain, the only place a slice is minted. The live `
 
 None.
 
-### Sprint 24.68: The demo's WSL global wall settles through the provider wall reservation [Planned]
+### Sprint 24.68: The demo's WSL global wall settles through the provider wall reservation [Done]
 
-**Status**: Planned
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`, `demo/test/CommandsSpec.hs`,
-`core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Cluster.Budget`,
-`HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
-**Sprint budget**: no new named contract and one demo call-site adoption; at most 400 production Haskell lines.
-Split before implementation if either cap would be exceeded.
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Sprint budget**: one demo provider adoption and at most 400 production Haskell lines.
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/resource_budgeting.md`
 
 #### Objective
 
-The demo applies and restores the WSL2 global wall by calling `applyCurrentUserGlobalWall` and
-`restoreCurrentUserGlobalWall` of `HostBootstrap.Wsl2.GlobalWall.Windows` directly. The typed chain that
-§ O and the WSL2 resource-wall contract name (`withProviderWallReservation`, the settlement permit,
-`settleProviderWallCall`, and the `ProviderWallAuthority` and `WslGlobalWallLease` it yields) has no WSL
-production caller. This sprint routes the demo's wall through that chain, over the partition Sprint 24.67
-derives.
+The demo's WSL2 VM deployment supplies its prepared provider provision to the owning backend.
+The shared root lifecycle drives retained WSL reachability, stop and deletion under their
+prepared gates for Production and Harness.
 
 #### Deliverables
 
-- The demo's WSL2 wall acquisition reserves the wall with `withProviderWallReservation` from the exact plan,
-  provider resource, provider wall spec, partition, and prepared gate, and applies it only through
-  `settleProviderWallCall`, whose `LiveWslProviderWall` carries the `ProviderWallAuthority` and
-  `WslGlobalWallLease`.
-- The wall release consumes that lease; the demo calls neither `applyCurrentUserGlobalWall` nor
-  `restoreCurrentUserGlobalWall` directly.
-- A reservation for another plan, provider, or partition refuses before the `.wslconfig` file is touched.
+- The WSL VM-up step uses `runWsl2ProviderProvisionCall` before settling provision and publishing readiness.
+- The demo's ordinary effect interpreter refuses direct wall effects. WSL2 cleanup uses the prepared root provider route.
+- The portable demo cases guard the provider call and the absence of direct wall mutation.
 
 #### Validation
 
-Under `cabal test hostbootstrap-demo-test` from `demo/` and `cabal test all` from `core/`: a `CommandsSpec`
-scoped guard that `HostBootstrapDemo.Commands` names neither `applyCurrentUserGlobalWall` nor
-`restoreCurrentUserGlobalWall`; a `WslGlobalWallWindowsSpec` case driving the reservation-to-settlement path
-over a temporary wall location, asserting the applied record carries the reservation's fence; and a case where
-a mismatched reservation returns the settlement refusal and leaves the location's bytes unchanged. Then both
-host-static gates. The live wall on Windows is confirmed by the Windows and WSL2 acceptance on its own hardware.
+`CommandsSpec.hs` verifies “the VM deployment performs exact provider settlement before package registration” and
+“WSL2 reachability requires the prepared root provider route”. The core wall reservation and retained generation
+controls exercise the refusal paths independently. The Windows and WSL2 acceptance phase owns the live wall run.
+
+On 2026-12-20, native x86_64 Ubuntu 24.04.5 built `hostbootstrap-demo-test` with GHC 9.12.4 and
+Cabal 3.16.1.0. The first invocation passed a malformed selector and ran no cases. The corrected exact-case
+selection passed all four cases in 1.72 seconds, including the two above, provider reverse admission and
+adoption of the owned provider interfaces. Fourmolu and HLint passed on the changed production source.
+The readability scan found a deeply nested provisioning callback. Naming the prepared node reconciliation
+and keeping its rank-polymorphic continuation at the resource boundary cleared the findings. The 28-input
+scan exited 0 and the four exact provider and copy-source cases passed again in 1.10 seconds.
 
 #### Remaining Work
 
-- `Commands.hs` (near 4432 and 4456): replace the direct `applyCurrentUserGlobalWall` and
-  `restoreCurrentUserGlobalWall` calls with the reservation, settlement permit, and `settleProviderWallCall`
-  path, and release through the resulting lease; add the guard above.
-- `Wsl2/GlobalWall/Windows.hs` and `Cluster/Budget.hs`: expose the wall apply and restore to the settlement
-  path only, and add the two `WslGlobalWallWindowsSpec` cases above.
-
-Blocked, found 2026-12-08, nothing changed for this sprint. Three things are missing, and none is a demo edit.
-
-- The wall is not applied by a demo function that holds a plan. `acquireDemoWslWall` and `releaseDemoWslWall` in
-  `demo/src/HostBootstrapDemo/Commands.hs` are the `effectAcquireGlobalWall` and `effectReleaseGlobalWall` callbacks of
-  `EffectEnvironment` in `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Effect/Interpreter.hs`, reached
-  through the pure `ApplyGlobalWslWall [String]` and `ReleaseGlobalWslWall [String]` host effects that
-  `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs` emits. The effect carries only the `.wslconfig` body:
-  no plan, provider resource, wall spec, partition, or `PreparedGate`, which is what `withProviderWallReservation` in
-  `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs` takes.
-- The wall spec and partition are the Sprint 24.67 chain, blocked there: no accessor reaches a `ProjectPlan` from a
-  `StepExecution`.
-- `settleProviderWallCall` needs a `ProviderWallSettlementPermit`, minted only by the package-private
-  `withProviderWallSettlementPermitFromObservation` in
-  `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs` from a `WallAcquireObservation` that an owning
-  backend adapter produces. Colima has one (`withColimaProviderSettlement` in
-  `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`); WSL has none, `applyGlobalWall` returns an
-  `AppliedWslConfigFile` that nothing maps to a `WallApplied` epoch, and no code consumes a `WslGlobalWallLease`.
-
-Decisions needed: how the WSL provider-up and provider-down path reaches a plan-bound reservation (the primitive Sprints
-24.64 and 24.67 need, plus replacing the body-only wall effects with a plan-bound effect); a core WSL settlement adapter
-that wraps `applyGlobalWall` and `restoreGlobalWall` and yields the permit and lease, which is a module beyond this
-sprint's three-module cap and belongs in its own core sprint; and where the `PreparedGate` for the wall comes from on the
-WSL path.
-
-Re-assessed 2026-12-08 after the execution projection that Sprint 24.64 records ([the rationale](rationale.md)): the
-plan-bound partition the reservation takes (`withProviderWallReservation` over `withExecutionClusterBudget`'s
-`BudgetPartition`) is now reachable from an execution, so the second finding is resolved for a node that holds the
-cluster execution. It does not reach this sprint's wall: the wall is applied by the provider-up host effects in the host
-frame, which carry only the `.wslconfig` body, the WSL backend adapter that yields the settlement permit and lease does not
-exist, and no `PreparedGate` is minted for the wall. The sprint stays Planned until the core WSL settlement sprint exists.
-
-Decided 2026-12-08 ([the rationale](rationale.md)), nothing implemented: the sprint is not closable as scoped, and the design
-splits it. `withProviderWallReservation` has no production caller for any provider, and the typed settlement path
-(`withProviderWallSettlementPermitFromObservation`) consumes a `PreparedProviderStart`, which only the Colima backend produces
-(`withColimaProviderSettlement`); the WSL provider-up path is a list of host effects, not a prepared provider operation. Two
-facts decide the shape. First, the provider step cannot name the cluster resource that `withExecutionClusterBudget` needs for a
-`BudgetPartition`, because a node may name only its own and its plan prefix's resources and the cluster follows the provider, yet
-`prepareProviderWallCall` ignores the partition it is handed; the reservation therefore belongs on the validated budget and the
-wall spec alone, minted from the step execution's plan digest and `PreparedGate`. Second, the settlement permit and the
-`WslGlobalWallLease` need a WSL prepared provider start that applies the wall through `applyGlobalWall` inside it, the way the
-Colima backend does, so a WSL wall can never be settled apart from the distribution it cordons. Both are core work with a
-Windows-only live observation, so they are [Sprint 24.89](#sprint-2489-the-provider-wall-reservation-binds-the-wall-and-not-a-workload-partition-done)
-and [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-active),
-and this sprint becomes the demo's adoption of them.
-
-#### Remaining Work (after the decision)
-
-- Sprint 24.93 and the demo adoption above together, replacing `acquireDemoWslWall` and `releaseDemoWslWall` with the
-  reservation, settlement, and lease, and the guard that `HostBootstrapDemo.Commands` names neither
-  `applyCurrentUserGlobalWall` nor `restoreCurrentUserGlobalWall`.
-
-Checked against the code 2026-12-10; the demo is unchanged. The adoption cannot be done within the boundaries as they stand,
-because the demo applies the wall from two places and only one can reserve it.
-
-- The provider step (`runVmProviderStep`) holds a `StepExecution` and a `PreparedGate`, so `withStepProviderWallReservation`
-  can be called there.
-- The `project destroy` descent re-applies the wall too: `demoProviderReverse` takes `ReachFrame` through
-  `demoProviderReachSteps` and `runExistingFrameSteps` to `acquireDemoWslWall`. A reverse effect has the type
-  `HostConfig -> TeardownAction -> IO TeardownOutcome` (`reversedBy` in `HostBootstrap.Step`): no execution, plan, or gate.
-- After `project down` there is also no record to resume. `spStop` emits `ReleaseGlobalWslWall`, and `restoreGlobalWall`
-  deletes the active record (`clearReleased`), so the descent makes a fresh acquisition.
-
-Reserving only the provider step would leave this second apply unreserved and fail the guard. Refusing the apply in the
-descent would newly refuse `project destroy` after `project down`, and skipping it would run the guest outside its cordon.
-Closing this needs a core decision first: how a recovered teardown acquires a reservation for a new wall acquisition
-([the rationale](rationale.md)).
+None.
 
 ### Sprint 24.69: Demo cluster consumers take profile, cluster, and durable paths from the exact plan [Done]
 
@@ -7681,12 +7600,12 @@ demo's actual `demo/src/HostBootstrapDemo/Commands.hs` or `demo/app/Main.hs` thr
   `checkHarnessHostArtifacts` to call `hostWallOwnershipPresent` once and to name no wall apply or restore and no
   protected-record mutator.
 - "the demo's provider commands take their argument vectors from the owned provider interfaces" pins the only two
-  provider-tool invocations (`Lima` over `statusVMArgs`, `Wsl` over `wslShutdownArgs`), refuses a literal vector after
+  provider-tool invocations (`Lima` over `statusVMArgs`, Wsl over wslShutdownArgs), refuses a literal vector after
   either, and requires the provider plans and retained-record operations to be used and not defined again in the demo.
 - "the demo's release call sites take their authority from stored ownership evidence" pins the Incus provider branch
   to `runRetainedProviderDelete`, `runRetainedProviderReady` and `runRetainedProviderStop`, and the guest alias release
   to the shipped give-back transaction. The Lima and WSL2 provider branch (`planProviderStop`, `planProviderDelete`) and
-  the WSL2 wall release (`releaseDemoWslWall`) still take their authority from the declared body, not a stored record;
+  the WSL2 wall release (releaseDemoWslWall) still take their authority from the declared body, not a stored record;
   they are owned by Sprint 24.68 and are not claimed here.
 - "the demo registers its suite and test configuration through the harness seams" requires the `projectSpec` wiring in
   `demo/app/Main.hs`, `demoTestSuite`'s registered cases to equal `demoCases` with unique ids, and `demoAssert` to
@@ -8055,7 +7974,7 @@ None.
 **Production modules**: `HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Budget.Internal`,
 `HostBootstrap.Ensure.Colima` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. The WSL provider start this sprint first
-named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-active).
+named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-done).
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
 
@@ -8288,63 +8207,47 @@ cluster lifecycle phase gate. That gate also passed its isolated control and its
 
 None.
 
-### Sprint 24.93: A WSL provider start settles the global wall through the provider wall reservation [Active]
+### Sprint 24.93: A WSL provider start settles the global wall through the provider wall reservation [Done]
 
-**Status**: Active
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`, `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
-**Production modules**: a new WSL wall adapter module, `HostBootstrap.Substrate.Provider.Reconcile`,
-`HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
-**Sprint budget**: no new named contract; at most 400 production Haskell lines. Split before implementation if either cap
-would be exceeded.
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`
+**Production modules**: `HostBootstrap.Command.LifecycleEntry`, `HostBootstrap.Wsl2.GlobalWall.Windows` (2; cap 3)
+**Sprint budget**: one retained provider adoption and at most 400 production Haskell lines.
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
-The WSL half of what the Colima backend already does: the wall is applied inside the prepared provider start, so it cannot be
-settled apart from the VM it cordons. It lands with its caller, the demo adoption of
-[Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned)
-([the rationale](rationale.md)).
+The root reverse driver resolves WSL2 from the admitted provider node and reads the provider generation
+from its exact protected resource record. A separately prepared reachability call reapplies the wall
+before a Destroy descends. Stop and delete consume their prepared local call and restore the wall.
 
 #### Deliverables
 
-- A WSL prepared provider start applies the wall through `applyGlobalWall`, maps the applied record to the wall observation
-  and epoch, and yields the settlement permit, so `settleProviderWallCall` returns the `LiveWslProviderWall` with its lease.
-- A release in a later invocation recovers the lease from the wall's durable record and restores through
-  `restoreGlobalWall`.
-- A reservation for another plan, provider, or wall spec refuses before the wall location is touched.
+- Both root modes use the same provider route and the same retained backend operations. The old demo
+  callback has no WSL mutation path.
+- Reachability and resource release retain distinct journal operations.
+- The wall's settled epoch comes from the wall store. The journal gate authorizes the reach or release.
 
 #### Validation
 
-`WslGlobalWallWindowsSpec` cases over a temporary wall location: the applied record carries the reservation's fence, and a
-mismatched reservation leaves the location's bytes unchanged. The live wall is confirmed by the Windows and WSL2 acceptance
-on its own hardware.
+The portable `WslGlobalWallWindowsSpec.hs` cases in Sprint 24.93b settled the exact reservation over a temporary
+wall location and left the bytes unchanged on mismatches. `TeardownSpec.hs` checks “prepared root reachability
+journals its own operation before child descent” and verifies the selected provider generation comes from the
+protected store. `ProviderBackendSpec.hs` checks “retained WSL reverse refuses another plan or operation before
+touching provider state”. The Windows and WSL2 acceptance phase owns the native wall checks.
+
+On 2026-12-20 on native x86_64 Ubuntu 24.04.5, the exact-case selection in the unfiltered gate's
+built core test executable passed five cases in 4.09 seconds. It verified the prepared root reachability
+and retained WSL reverse assertions above, exact protected generation selection, WSL budget refusal,
+and the prepared wall's real temporary file. The unfiltered recursive-lifecycle gate is tracked in that
+phase's qualification sprint.
 
 #### Remaining Work
 
-- The completed [wall settlement](#sprint-2493b-validate-and-settle-the-exact-prepared-wsl-wall-call-done)
-  checks the exact prepared reservation and observes wall bytes. Place it inside the native provider transaction and
-  land the caller with [Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned).
-- [Sprint 17.77](phase-17-recursive-lifecycle-command.md#sprint-1777-journal-provider-reachability-before-reverse-descent-done)
-  provides the prepared root Destroy reachability call. The WSL adapter still owns its wall observation,
-  settlement, and recovery.
-- Correction, 2026-12-10: only the live wall needs Windows. `HostBootstrap.Wsl2.GlobalWall.Host` and
-  `HostBootstrap.Wsl2.GlobalWall.Location` have no platform conditional, `applyGlobalWall` and `restoreGlobalWall` take the
-  ownership row and a temporary location, and `Windows.hs` guards only `windowsGlobalWallSupported`. An adapter written
-  over a `HostWallLocation` is therefore compiled and testable on `linux-cpu`. The existing wall suites
-  compile and pass there.
-- Three points of the design above need settling with the adapter.
-  - "The applied record carries the reservation's fence" cannot hold as written. The record's fence comes from
-    `allocateFence`, the wall store's own monotonic record, and `validateReservationAgainstRecord` refuses another value.
-    The reservation's fence is the journal gate's. Writing it into the record would replace the wall's monotonic fence
-    with numbers from unrelated session stores, and binding it into the request identities would make a second
-    `project up` conflict with the record it holds. As on the Colima backend, the record's fence can be the wall epoch
-    while the reservation's fence stays on the authority.
-  - A step holds a `PreparedProviderProvision`, not the `PreparedProviderStart` named above, which is built from a
-    `ProjectPlan` that no execution exposes. The adapter has to settle over the provision's operation and preconditions.
-  - The decided release recovery reads the provider's ownership record and the plan digest, which the demo's reverse
-    effect does not receive.
+None.
 
 ### Sprint 24.94: A registry generation orders across recreation [Done]
 
@@ -9377,9 +9280,9 @@ The three listings of 24 cases each (the hello-world row with and without an acc
 
 None.
 
-### Sprint 24.108: Consumer closure campaign [Planned]
+### Sprint 24.108: Consumer closure campaign [Done]
 
-**Status**: Planned
+**Status**: Done
 **Substrates**: linux-cpu
 **Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
 
@@ -9395,10 +9298,120 @@ A complete linux-cpu campaign receipt on the final candidate, earlier failure-re
 
 Run the demo docs, mandatory static gates and the configured matrix. Reconcile every required terminal identity, demonstrate failure-only selection, close on a fresh final candidate and record clean teardown.
 
+On 2026-12-20 the native Linux candidate passed the Python code checks and all 463 Python tests.
+The demo authored-source inventory admitted 13 executable inputs and 27 test inputs. These observations
+precede the final campaign.
+
+The published CPU amd64 base at `sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08`
+reported Playwright 1.66.1. Three new `playwright test --list --reporter=json` captures each retained
+five cases per browser engine and nine request cases. These are the hello-world daemon, hello-universe
+daemon and hello-world no-daemon fixtures. All four authored browser input digests and the declared
+case identities matched the previous capture. The listing containers had no cluster or network.
+
+The final campaign began on 2026-12-20 with covers digest
+`197227ec3a634ea9ec93003d0e01ed4030ab748e0252cd3c2757314ddb0fbf1b`. The standalone documentation check
+passed at both the repository root and the independent demo root. The two Python host-static legs
+passed, including 463 tests in 13.29 seconds with 100% coverage. Before live setup, all 1,592 authored
+paths in the independent Linux CPU copy matched the candidate at tree digest
+`b419f58b6d24619d37f60eed51ed089078e8276ff8fa410adbbc2f8c538bd816`.
+
+From `demo/`, `cabal build all` passed with GHC 9.12.4 and Cabal 3.16.1.0. The dedicated
+`cabal test hostbootstrap-demo-test` passed all 407 cases in 53.50 seconds. Fourmolu 0.19.0.1 and HLint
+3.10 passed their respective complete demo source selections. The authored-source inventory reported
+13 executable inputs and 27 test inputs, and the structural roster reported zero Hard findings across
+28 inputs.
+
+The native `core/` host-static leg passed. `cabal test all` reported 6,336 core tests in 4,968.66
+seconds, the default provider-live component verdict, one core-prefix control in 64.00 seconds, and
+three source-inventory controls in 0.02 seconds. The opt-in provider-live fixture was outside this
+static selection.
+
+The native `demo/` host-static leg also passed. Its `cabal test all` completed the demo and provider
+components, one core-prefix control in 78.93 seconds, three source-inventory controls in 0.06 seconds,
+and all 6,336 core tests in 4,969.22 seconds. Together with the two Python legs this completes the
+four-command host-static gate for the campaign's candidate.
+
+The final candidate's unmodified “BudgetContract” case passed in an isolated copy. Both approved mutants
+from `demo/test/mutations/mutations.tsv` rebuilt and failed that exact case at their designated assertions.
+`route-budget-renamed` failed `GET /api/budget status` in 15.63 seconds, and `budget-cpu-lowered` failed
+`budget cpu` in 16.97 seconds with expected 6 and observed 1. Each source file was restored byte for byte
+before the next check.
+
+On the dedicated `linux-cpu` guest, Ubuntu 24.04.5 x86_64 with Linux 6.8.0-151, 10 vCPUs and 31 GiB
+of visible memory, the public `project init` passed in 52 minutes 33 seconds from a fresh per-project
+Cabal store. The resulting Production config measured SHA-256
+`a02cae4232d08f52cf91775628118173e6be4fb45b186858015980e98b0bd3c2`. The guest had 111 GiB of free disk
+after initialization.
+
+The independent public demo `check-code` completed all five steps in 26 minutes 22 seconds. It
+admitted 13 executable inputs and 27 test inputs, passed Fourmolu and HLint, analyzed 28 inputs in the
+structural check, and completed the warning-clean build with tests and benchmarks enabled. The
+working copy's 1,592 authored paths matched before and after at tree digest
+`b419f58b6d24619d37f60eed51ed089078e8276ff8fa410adbbc2f8c538bd816`.
+
+The public Production `project up` passed in 127 minutes 9.80 seconds. The nested Incus instance had
+UUID `ef548df4-56e4-4b97-887e-629d911290f3`. Its Docker pull verified the published CPU amd64 base digest
+`sha256:31918a62f615d952d561d6c80cebbd79c0de7d02c7ff94539aaad71a4d4c2f08`. BuildKit run
+`i2whiapsdj9kg6fwnjlkkqro1` completed in 44 minutes 51 seconds and produced the local and subsequently
+pushed image `sha256:55cdfb8a499c308b0039d1d11c91217d894c0739f0fcc36344a6fe5f8ce6be4c`.
+The public command regenerated the bridge from authored inputs and verified the exported binary,
+config, public keys and web bundle. The image build verified the staged source, ran all five in-image
+`check-code` steps, and rebuilt the PureScript application and its 99.9 kB JavaScript bundle. The
+registry bucket was created and the registry and accelerator daemon rolled out. The web Deployment
+`863726d9-0885-4f28-b3a3-a7e220738a35` had one ready replica. A direct `sha256sum` of its executable
+and one in a fresh container from the local image both measured
+`57012f5d3f470c9a97e130366ee05812a0b014c32bca2cadd660d6759e2fae73`.
+
+The public `project down` passed in 26.66 seconds and left the exact Production VM stopped.
+`project destroy` passed in 52.02 seconds and removed its instance and storage volume. Protected
+records reported the provider, share, guest alias, cluster and registry released. The Docker daemon
+record retained ownership under its separate lifecycle policy. The outer guest reported no Docker
+containers or Kind cluster and listed only the pre-existing stopped Incus fixture and its volume.
+The authored tree again matched the candidate digest. The campaign's generated Production config
+still had its original digest and was removed from the scratch checkout before `test init`, which
+passed in 5.19 seconds and wrote the test config.
+
+The generated test config measured SHA-256
+`8a88f68edd459803fe6ffa8a60cabc4615fea91ce489842a6ba798fbab43136b`. The public
+`test run --gate worked-demo all` admitted the declared selection of ten rows and generated the first
+`hello-world` run configuration for `run-66b5eed8d6e4`.
+
+Both `hello-world` derived images completed. BuildKit recorded 50 minutes 13 seconds for
+`sja3xm6z1rxjii4m3357rqpij` and 48 minutes 14 seconds for `0aozxynkuqh7dv8t9qpgzfrcb` across the two
+guest generations. At 20:15 UTC the harness admitted `hello-universe` as `run-75ff76a7fd73`.
+The outer guest's `.test_data` listing contained only that new run.
+
+That matrix stopped there when its session ended, and left no run data. On 2026-12-21 at 14:49 UTC the same
+candidate was run again from the same guest checkout. A per-file comparison of the 1,592 authored paths
+found one difference from the host tree, this plan document, and the covers digest of the host tree still
+measured `197227ec3a634ea9ec93003d0e01ed4030ab748e0252cd3c2757314ddb0fbf1b`. The relaunch rebuilt the project
+binary, and the operator test configuration of the earlier init was kept: a second init refused to overwrite it
+and exited 1, as designed. The public `test run --gate worked-demo all` admitted the declared selection of ten
+rows and generated the run configurations `run-b2e51ab39330` for `hello-world` and `run-bcdae2513ef5` for
+`hello-universe`.
+
+The gate reported 10 of 10 rows passed and the full-run verdict that it passed all 10 expected rows, with exit
+status 0 at 20:57 UTC, 6 hours 8 minutes after the relaunch. Both variants passed pristine-bootstrap, web-build,
+e2e-tabs, registry-persistence and durable-readback. The pristine-bootstrap case built the project binary
+host-native in the VM, built the project image there and verified the exported runtime, config, public keys and
+web bundle. The image build regenerated the PureScript bridge from authored inputs four times, twice for each variant.
+
+The browser journeys printed receipts for run 8e9fbdac6ddf301b (`hello-world`) and run 86914056ab13957e
+(`hello-universe`) under the one deployment `072ade02960dfd81f5385717e58fee0f636f71e5b229be4bc60ab602940e9b19`. Each
+variant has receipts in Chromium, Firefox and WebKit for the accelerator add (5 hits), the budget content, the
+overview content, the status content and the tab navigation (3 hits each), and request receipts for the
+accelerator refusal, the budget API, the served bundle, the marker lifecycle, its two method refusals and the three
+unknown-route cases. Each variant ran its five cases on its own fresh live infrastructure, and the harness
+destroyed the nested VM through its retained ownership record after the last row.
+
+After the report the guest listed no demo VM, no Docker container and no Kind cluster, and the harness's
+test-data directory was empty. Only the demo's authority records remained in its project state. The earlier
+observations of this sprint on the same candidate, the equality of the pod's and the image's executable digest
+and the image build's five in-image checks, stand beside this run.
+
 #### Remaining Work
 
-Run the `worked-demo` gate that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts. The campaign also owes what the closed sprints of this batch could not observe without a cluster and a browser: the supervisor's container calls, the equality of the pod's own executable digest with the image's copy, the image build's first check-code, and the first regeneration of the bridge, bundle and binary from authored inputs. It records the three browser listings and the capture's version again whenever the published base's Playwright differs from the 1.66.0 they carry.
-The first receipts per engine and per variant from the TypeScript journeys were printed by the interim run that Sprint 24.118 records.
+None.
 
 ### Sprint 24.109: Declare the demo's phase gates [Done]
 
@@ -10063,6 +10076,345 @@ unknown-route). Afterwards the guest held no virtual machine, container or Kind 
 
 None.
 
+### Sprint 24.119: Share readiness consumes the settled guest alias [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+The copy-source step publishes share readiness only after the admitted guest alias settles.
+
+#### Deliverables
+
+Propagate the alias refusal before carrying or registering share readiness.
+
+#### Validation
+
+On 2026-12-20, the exact `CommandsSpec.hs` cases for copy-source adoption and Incus retained reverse
+both passed from `demo/` in 0.62 seconds on native x86_64 Ubuntu 24.04.5. An isolated source control that
+discarded the inner alias result failed the copy-source guard with “only a settled alias can carry and
+register share readiness”. The checkout kept the healthy source. Sprint 24.108 owns the live observation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.120a: Abandoned Harness recovery verifies the acquired prefix [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Mode`, `HostBootstrap.Lifecycle.ResourceRecord`,
+`HostBootstrap.Lifecycle.Session` (3; cap 3)
+**Sprint budget**: one abandoned Harness resource admission and at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/harness_workflow.md`
+
+#### Objective
+
+The abandoned Harness sweep uses each resource's verified root or child plan journal to establish which
+canonical members can be absent. A journaled resource still requires its exact protected record.
+
+#### Deliverables
+
+The sweep admits absent members that have no journaled operation in the owning plan and rejects
+unrecognized members and missing records for journaled operations.
+
+#### Validation
+
+`HarnessSpec.hs` exercises “abandoned Harness recovery requires records for journaled resources only”
+with an owned provider record and a missing cluster record. The sweep admits a successor after the
+provider release when the cluster has no journaled operation and refuses the same missing record after
+a committed cluster call.
+
+On 2026-12-20, native x86_64 Ubuntu 24.04.5 passed the abandoned-prefix case and per-release
+checkpoint case in 1.06 seconds. The strict complete-membership and sealed export controls passed
+all four cases in 0.96 seconds. The test fixture observed one exact owned release and successful
+successor admission after the never-journaled omission. A journaled missing member caused refusal
+before invoking the release callback. Fourmolu and HLint passed for the changed core production files.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.120: An interrupted Harness setup can close its owned prefix [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The Harness unwinds a failed bring-up through the resources and frame entries that actually acquired ownership.
+The same case can start again through the public command.
+
+#### Deliverables
+
+The interrupted prefix has an exact release inventory and a terminal Harness disposition.
+
+#### Validation
+
+On 2026-12-12 the Linux CPU demo's partial bring-up left reverse work outstanding at a guest that
+had never built its binary or image. The next test command refused the incomplete resource-record set.
+Qualify a focused failed-setup case through the public test route and observe that retry can start
+after routine reverse cleanup.
+
+On 2026-12-20, the dedicated x86_64 Ubuntu CPU guest received a mirror of the 1,592 authored checkout
+paths. After subtracting the isolated bootstrap refusal, both sides measured the source projection
+`4cd567dfed44709a565dec1175995bea7a98a8dfb5e9d417b3490849ff35e56f`. The control refuses after
+provider settlement and before the guest binary build. The repository Python bootstrapper started the
+cold build for `test init` in that workspace. The build and `test init` exited 0.
+
+The same day's native x86_64 Linux `RecursiveLifecycleSpec` run passed both selected cases in 11.08 seconds.
+The next Harness run released an externally killed run child-first and admitted both successor variants.
+When the fixture exposed a foreign cluster node, recovery preserved the retained provider and bound lease
+and reported the cluster refusal.
+
+The first isolated `poetry run hostbootstrap run --project-root demo test run pristine-bootstrap --variant hello-world`
+exited 1 at the injected bootstrap refusal. Its normal Destroy lacked the unbuilt guest executable and
+reported incomplete reverse work. The protected `run-4e3ca9de2dc8` lease remained Bound, with one owned
+`core:deploy-vm` record at generation 1. The root journal held committed `core:ensure-vm-provider` and
+`core:deploy-vm` operations and a terminal `core:build-pb` refusal, with no cluster or registry operation.
+Incus showed the run's VM and the pre-existing stopped fixture. Docker listed no containers on the outer guest.
+The case reported a Production-state tripwire alongside the failed teardown. The second invocation refused
+the same run's sweep on resource-record membership. The `core:build-pb` journal row recorded a terminal
+refusal without an acquisition. The next candidate admits omissions proved by that terminal disposition and
+still requires records for committed or unresolved operations. That retry passed membership and then refused
+the retained provider's step-declared release adapter. Sprint 19.22 qualifies the adapter correction using
+the original protected state.
+
+With the adapter correction the fourth invocation released the original provider at generation 1 and
+closed `run-4e3ca9de2dc8`. The same `hello-world` row acquired a new lease, `run-4ec673b08684`, with
+a new data root. The original generated config and data root were reclaimed in routine sweep.
+The fourth invocation hit the same injected failure, with the replacement VM and lease retained.
+For cleanup, one more public run used a temporary operator test budget of 60 cores against the guest's
+10 cores. The sweep closed the replacement lease and released its provider before the budget refused
+the new acquisition. All three leases were Closed, both provider records were Released, the Harness mode
+and generated config were absent, and `.test_data` was empty. Incus listed only the unrelated stopped
+fixture, and the outer guest's Docker listed no containers. The original operator budget was restored.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.121: Production reverse settles after a refused new up [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+After a terminal Down and a refused new Up, another Down reaches a durable terminal outcome and admits
+Destroy without operator intervention.
+
+#### Deliverables
+
+Reverse admission and release use the current attempt's proved acquisitions and retained predecessors.
+
+#### Validation
+
+On 2026-12-16 and 2026-12-17 on Linux CPU, a refused repeated Up followed by Down left a reverse
+intent that prevented Destroy. A Down with no preceding failed Up returned success and wrote nothing.
+Qualify the refused-Up sequence and the already-Down control in the public lifecycle fixture and observe
+the Incus lifecycle through the final live campaign.
+
+On 2026-12-20 on native x86_64 Linux, both existing rearm and Down-to-Destroy controls passed in 27.92 seconds.
+The new public recursive case reproduced the open failure in 12.98 seconds. A second Down immediately after
+terminal Down kept the protected image byte-identical. After a refused renewed Up at the root, the cluster and
+registry records were still released. Down entered the child and exited 1 with `release predecessor is not owned`.
+The first candidate still refused. The fixture's protected journal showed a terminal forward root refusal
+and a separate successful failed-Up unwind for that same root operation. The revised proof checks those
+paired outcomes and still requires the archived resource image and absence of child attempts.
+
+The final native x86_64 Linux fixture passed with five companion recovery and lifecycle cases, six in
+76.67 seconds. Down after the refused renewed Up made no child crossing, preserved both released resource
+records and the cluster tool's mutation history, and reached a terminal receipt. Repeating Down kept the
+entire protected image byte-identical. Destroy exited 0 and closed Production mode. The final Incus
+Production lifecycle remains part of Sprint 24.108.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.122: Accelerator daemon startup preserves causes and cancellation [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
+`documents/engineering/accelerator_daemon.md`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/testing.md`, `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+Daemon startup reports the failure at its owning boundary. Failed cleanup retains both the original
+readiness cause and the cleanup cause, and cancellation propagates.
+
+#### Deliverables
+
+Report protected-entry failures, launch failures, readiness failures and termination failures with their
+own diagnostics. Exercise message construction with distinct readiness and cleanup text.
+
+#### Validation
+
+2026-12-20, native Linux x86_64, GHC 9.12.4 and Cabal 3.16.1.0. The focused `CommandsSpec` selection
+passed all three cases in 0.13 seconds. The protected-store guard held the operation entry and the
+body error boundary, the startup case observed the readiness cause, child output and cleanup cause
+in acquisition order and verified that `UserInterrupt` survives cleanup, and the Windows launch
+fixture checked its hidden launch and PID write. The untracked cleanup assertion also retained a
+distinct termination error. The source formatter and linter passed and the structural check found zero
+Hard measurements over 28 demo inputs. Native daemon restart runs belong to the acceptance phases
+that declare those hosts.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.123: Registry bucket credentials stay inside the command scope [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+The registry-bucket command owns the environment change and its restoration within one exception-safe scope.
+
+#### Deliverables
+
+Credential setup, use and cleanup occur under the same bracket.
+
+#### Validation
+
+2026-12-20, native Linux x86_64, GHC 9.12.4 and Cabal 3.16.1.0. The focused `CommandsSpec` case passed
+in 0.03 seconds. It observed the temporary alias inside the command, removal after normal return when
+there was no previous value, and restoration of the previous alias after another thread interrupted the
+running command with `UserInterrupt`. The demo linter and structural check passed, with zero Hard
+measurements across 28 inputs.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.124: Readiness failures retain the provider and Docker diagnostics [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`, `quality/scopes/24.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/testing.md`
+
+#### Objective
+
+The provider and Docker waiters report the failing readiness observation with its original detail.
+
+#### Deliverables
+
+Carry the bounded poll failure into the structured lifecycle refusal for both waiters.
+
+#### Validation
+
+2026-12-20, native Linux x86_64, GHC 9.12.4 and Cabal 3.16.1.0. The two focused `CommandsSpec`
+cases passed in 0.10 seconds. The waiters' structured refusal carried the Incus command exit code,
+guest-agent stderr and provider stdout for one fixture, and the Docker socket diagnostic for the
+other. The existing cluster service probe continued to distinguish a terminal launch failure from a
+retryable connection refusal. Fourmolu, HLint, and the 28-input structural check passed.
+
+#### Remaining Work
+
+None.
+
+
+### Sprint 24.125: Re-run the declared gate after the strict test reads and the interpreter guard [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The documentation reconciliation phase edits the core and demo test sources it covers: it adds the
+interpreter-token guard and replaces every lazy file read in the core and demo test sources with a strict
+read. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its
+`**Evidence covers**` paths no longer matches. Nothing in this phase's behavior changes. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-21 and 2026-12-22 the declared gate ran unchanged on the final candidate, whose covers digest measured
+`7ba10d6ef579a81f84929fa7ea3e89b87017b56ca38fd43005046f2faa6f00e1` before the runs and after them. The Linux CPU guest's
+checkout matched the host tree across all 1,593 authored paths before the live run began.
+
+The host static gate (§ JJ) ran in the guest at its default soft open-file limit of 1,024, which the runs recorded and never
+raised: `poetry run python -m hostbootstrap.check_code` passed, `poetry run python -m hostbootstrap.test_all` passed 463 tests,
+`cabal test all` from `core/` passed 6,344 of 6,344 in 3,991.91 seconds, and `cabal test all` from `demo/` passed the 407 demo
+cases in 60.31 seconds and the same 6,344 core cases in 3,881.11 seconds. On the desktop, `cabal build all` from `demo/`
+passed with warnings as errors and `cabal test hostbootstrap-demo-test` from `demo/` passed 407 of 407 in 26.53 seconds;
+Fourmolu 0.19.0.1 passed over the complete demo selection, HLint 3.10 reported no hints over the demo application and source
+trees, and the structural readability scan over the demo roster exited 0 with no failed coverage.
+
+On the guest on 2026-12-22 the public bootstrapper ran the Production sequence: `project init` passed in 2 minutes 37
+seconds, `project up` in 2 hours 3 minutes 18 seconds, `project down` in 25 seconds and `project destroy` in 51 seconds, and
+`test init` replaced the operator test configuration in 4 seconds. The public `test run --gate worked-demo all` admitted the
+declared selection of ten rows, generated the run configurations `run-d9726f0779be` for `hello-world` and `run-e68f03aa0342`
+for `hello-universe`, and reported 10 of 10 passed with the full-run verdict that it passed all 10 expected rows, after 7
+hours 32 minutes 44 seconds. Every row passed: pristine-bootstrap, web-build, e2e-tabs, registry-persistence and
+durable-readback, in each variant. The browser journeys printed 48 receipts, all under the one deployment
+`072ade02960dfd81f5385717e58fee0f636f71e5b229be4bc60ab602940e9b19`.
+
+After the report the guest listed no demo VM, no Docker container and no Kind cluster, the harness's test-data directory was
+empty, and the build directory held only the operator's test configuration, the generated Production configuration having been
+removed before `test init`.
+
+#### Remaining Work
+
+None.
+
+
+### Sprint 24.126: Re-run the declared gate after the NVIDIA acceptance fixes [Active]
+
+**Status**: Active
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The NVIDIA acceptance phase's first live runs on this tree found two defects, and the fixes edit paths this phase's `**Evidence covers**` names: the demo's assertions read a durable file with a local `cat` that the interpreter refuses in the outer host's own frame, and the core's retained-cluster release resolved every cluster as the kind driver, so a Linux GPU cluster was looked up where its records do not live. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its `**Evidence covers**` paths no longer matches. Re-run the phase's declared gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate unchanged and record the actual results and the measured digest. This sprint has no current-tree run.
+
+#### Remaining Work
+
+- Re-run the declared gate on its machine and record the dated evidence and covers digest before marking the sprint `Done`.
+
 ## Recorded runs
 
 These dated rows cover the commands and inputs recorded at the time. The current gate additionally
@@ -10089,48 +10441,7 @@ pass ; covers 0b27634921cf2e486ef70fcefcc27943206f30197760b685a60ec81d247f80e7
 
 ## Remaining Work
 
-- Sprint 24.68: the demo's WSL global wall applied and released through the provider wall reservation and
-  settlement, with Sprint 24.93. The recursive lifecycle now provides the durable prepare for the `project destroy` descent.
-- Sprint 24.93: the core WSL provider start and the lease recovery its release needs, written and tested over a temporary
-  wall location on linux-cpu. It lands with Sprint 24.68.
-- Open finding, observed 2026-12-12 on linux-cpu and not yet assigned a sprint: a Harness bring-up that fails part
-  way leaves the run's store unrecoverable. The reverse descent enters a frame whose binary or image was never
-  built and reports unsettled work, mode close then refuses, and every later `test run` refuses with
-  `resource record set membership differs from the snapshot`, because recovery requires a record for every plan
-  member. Removing the guest VM and the demo's state was the only way to run again.
-- Open finding, observed 2026-12-16 and reproduced 2026-12-17 on linux-cpu, not yet assigned a sprint: after a `project down`,
-  a refused `project up` is recovered by `project destroy` run first. Running `project down` first wedges the
-  project. The retried `up` is refused as “already been consumed”,
-  because a forward reservation is single-use (2026-12-16). A `down` finds the VM that the earlier `down` stopped and cannot
-  enter it, and leaves a durable reverse-root intent. A further `down`, with the VM started by hand and the claim restored, is
-  refused at the kind-cluster node, whose record the earlier `down` had already released (“release predecessor is not owned”),
-  and each refusal adds 18 to 20 records. `destroy` is refused because that intent “owns ordinary lifecycle admission”: a Destroy
-  is admitted only over a terminal Down. Resetting the guest's demo state was then the only way to run again. `project destroy`
-  as the first command after the refused `up` recovered the project in 43 seconds (2026-12-17). The demo runbook
-  records that recovery order for this Incus owner-claim refusal. A `down` on a project that is
-  already down exits 0 and writes nothing (2026-12-17); the case with no sound outcome is a `down` that continues a refused
-  `up`, which reached none of the nodes the `down` then offers. Which way a correction goes, a `down` that settles what the
-  refused `up` never reached or a `down` that starts the VM and treats the released record as `destroy` does, is a design
-  decision of the lifecycle's owner and this finding does not make it.
-- Open finding, found 2026-12-16 by reading and not yet assigned a sprint: the exact VM share's guest-alias branch drops a
-  refusal. The alias reconcile returns its refusal inside the success of the provider discovery that carries it, and the
-  branch binds that success without reading it, so a refused alias reconcile continues as a settled alias and the share's
-  settlement is carried and registered over it. Correcting it changes a step every `up` takes, so it needs its own live
-  observation.
-- Open findings, found 2026-12-17 by independent reads of the Sprint 24.112 to 24.118 modules and not yet assigned a sprint;
-  none is introduced by that restructuring, and each stands the same in the code before it. The protected-store entry catches
-  every I/O exception its action raises, so the host accelerator daemon launch's own refusals and any real I/O failure inside
-  it read as “could not enter the protected store”. A readiness failure whose cleanup also fails reports only the cleanup
-  refusal, not the readiness cause or the daemon's retained output. An interrupt during the masked cleanup becomes that
-  refusal instead of propagating, and a failed terminate of the daemon child is discarded, so the refusal cannot name it. The
-  registry bucket step sets its credential environment variable before the scope that removes it opens. The
-  substrate wait and the Docker readiness wait drop the poll error's detail from their refusal. A message helper of the
-  accelerator daemon takes two texts of one type, and its cases use one cause for both, so a call site that swapped them
-  would pass every case.
-- Before the phase closes: the host static gate and the demo matrix `test run --gate worked-demo all` again, over source that has changed
-  since both last passed.
-
-- Sprint 24.108: Run the `worked-demo` gate that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts.
+- Sprint 24.126: re-run the declared gate after the NVIDIA acceptance fixes and record its dated evidence and covers digest.
 
 ## Documentation Requirements
 

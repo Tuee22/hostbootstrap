@@ -1294,6 +1294,22 @@ The point is not to run impossible cases; it is to make an unrun case say so.
 decides which modules are built (only `build-depends` may be host-conditional); `CoverageManifest` checks
 each conditional family's case count against its declared size on every gate host.
 
+### A test reads a file in full before it returns, because a lazy read holds its descriptor
+
+A lazily read file keeps its descriptor until a major collection, so a suite that reads many files holds
+many descriptors at once. The count grows with the cases that read, not with anything a case asserts, so a
+host with a small default open-file limit fails cases for a reason unrelated to the code under test: 95 of
+6,123 cases at the Ubuntu default of 1,024 on 2026-12-15, while the same suite passed with the limit raised.
+Raising the limit only moves the host at which the suite breaks.
+
+A strict read returns the whole file and releases the descriptor before the next line runs, so the number a
+suite holds at once is fixed by its helpers rather than by its size, and the gate holds at each host's
+default limit.
+
+*Absence guard:* `PortabilitySpec` holds that no core or demo test source applies the lazy `readFile` of the
+Prelude; a qualified read of strict bytes or text and the strict `readFile'` of `System.IO` are the forms a
+test uses.
+
 ### The warning policy belongs to the package, not to the caller
 
 A warning policy supplied as a command-line flag is a policy each caller must remember, and it is weakest

@@ -7,6 +7,7 @@
 Every leg runs on the one machine that closes the phase (§ II), and each host static leg holds at the default
 open-file limit of the host it runs on, which the run records and never raises to make the leg pass.
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-22 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0, at soft open-file limit 524,288 (and the Linux CPU guest at 1,024 on 2026-12-21) ; `cabal test all` from `core/` (6,343 of 6,344 in 4,148.69 s, the one documentation case passing alone after its citation was corrected) and from `demo/` (407 demo cases in 28.10 s and 6,344 of 6,344 core cases in 3,721.39 s), `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` (463 tests, in-process coverage 100%) from the repository root, the documentation gate and the focused governed documentation case, the source inventory and verify, structural readability and interpreter controls over the foundation, quality package and demo ; pass ; covers 5adf972a14d1d43a0015982035f3e33eebd5f54fe219d0da300de9ed7623fa29
 **Evidence covers**: `quality/scopes/25.yaml`
 
 > **Purpose**: Verify the assembled baseline against the authored contracts, including source comments, help,
@@ -1257,9 +1258,9 @@ line and exempts `Digest.hs`. The full `cabal test all` from `core/` passed.
 
 None.
 
-### Sprint 25.25: Interpreter text lives only in the guest bootstrap [Active]
+### Sprint 25.25: Interpreter text lives only in the guest bootstrap [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/EffectSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`
@@ -1315,23 +1316,37 @@ landed, which is why it sits here; the third list holds the one site that is no 
 does not wait on a machine this phase does not declare.
 
 Measured on 2026-12-02: scanning `core/hostbootstrap-core/src`, `internal`, `app`, `demo/src` and `demo/app` for the quoted interpreter
-tokens finds four Haskell files. `HostTool.hs` (the `powershell.exe` discovery name) and `Ensure/GuestBootstrap.hs` (the sanctioned
+tokens finds four Haskell files. `HostTool.hs` (the `powershell.exe` discovery name) and `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs` (the sanctioned
 site) belong on the two lists. `Registry.hs` carries one `bash -lc` site, which Sprint 21.10 owes the removal of, and
 `demo/src/HostBootstrapDemo/Commands.hs` carries roughly twenty `bash -lc`, `-ec` and `-Command` sites in the demo's guest and
 host commands, which the worked-demo phase owes. The guard is an exact-equality check against the two lists, so it cannot pass
 until those lower-phase removals land; landing it earlier would only enumerate them as a third list, which the sprint forbids.
 On 2026-12-17 the same scan finds three files. Sprints 21.10, 24.52 and 24.53 are Done, so `Registry.hs` and the demo's guest-side
-commands carry no site; `HostTool.hs` and `Ensure/GuestBootstrap.hs` still belong on the first two lists, and `DocValidator.hs` and the
+commands carry no site; `HostTool.hs` and `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs` still belong on the first two lists, and `DocValidator.hs` and the
 Colima resolver modules carry no token and belong on none. `demo/src/HostBootstrapDemo/Commands.hs` carries four `"-Command"` literals,
 in the hidden Start-Process launch script, the Stop-Process call and the two Get-CimInstance identity probes, whose replacement only
 a Windows machine can build and run and which the ledger tracks for deletion by Sprints 28.12 and 28.13. The third list ruled out above
 would enumerate a lower phase's owed removals; the one added here names only a shape an acceptance phase owns, so the guard no longer
 waits on it.
 
+On 2026-12-21 the guard landed. `quotedLiteralTokensIn` in `SourceGuard` returns the string literals of a source that spell an
+interpreter token, read through the same comment-dropping lexical pass the other guards use, so a commented-out name and a name
+inside a longer literal are not sites. `interpreterSiteFindings` in `EffectSpec` holds the files that carry a token equal to the
+union of `sanctionedInterpreterFiles` (the guest bootstrap), `nonInvocationInterpreterFiles` (`HostTool.hs`, with its reason) and
+`ledgerTrackedInterpreterFiles` (the demo's `Commands.hs`, for exactly its `-Command` literals), over the core `src`, `internal`
+and `app` trees and the demo `src` and `app` trees, and reports each finding with the file, the token and § KK. The six cases
+named in the evidence scope pass: the real tree is clean, the ledger row for the PowerShell text is found beside its entry, a
+`bash` and `-lc` invocation under a path on no list is reported with both tokens, a ledger entry whose tokens are gone is reported
+as leaving the list with its ledger row, a ledger file that gains a `bash` literal is reported with that token, and a comment or a
+longer literal is not a site. Planting a `bash` and a `-lc` literal in a core source made the real-tree case fail with both
+findings, and removing them restored the pass.
+
+The complete host static gate then ran in the Linux CPU guest on 2026-12-21 and 2026-12-22 at its default soft open-file limit of
+1,024: the core suite passed 6,344 of 6,344 with the guard among them, and Sprint 25.31 records the totals.
+
 #### Remaining Work
 
-- Add the interpreter-token guard to `EffectSpec`, with its three named lists and its in-memory fixture cases, and the literal-token
-  scan to `SourceGuard`.
+None.
 
 ### Sprint 25.26: No suite removes a case under a build symbol [Done]
 
@@ -1510,11 +1525,11 @@ demo tests and, in the same run, the 6068 core tests (2689.90 s); `check_code` w
 
 None.
 
-### Sprint 25.31: Test sources read strictly and hold at each host's default descriptor limit [Planned]
+### Sprint 25.31: Test sources read strictly and hold at each host's default descriptor limit [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: every Haskell test source of the core package and of the demo that reads a file, under
-`core/hostbootstrap-core/test` and `demo/test`
+`core/hostbootstrap-core/test` and `demo/test`, `core/hostbootstrap-core/test/PortabilitySpec.hs`, `DEVELOPMENT_PLAN/rationale.md`
 **Substrates**: none
 **Contracts checked**: [platform testing](../documents/engineering/testing.md)
 
@@ -1552,16 +1567,30 @@ open files”. The same suite passed all 6,123 with the soft limit at 1,048,576,
 demo test sources keep their descriptors until a major collection. Sprint 25.32's audit closes over the tree this
 sprint leaves, so the ledger row is gone before the audit verifies the ledger.
 
+On 2026-12-21 every unqualified use of the Prelude's lazy file read in the core and demo test sources became the strict read
+of `System.IO`: 436 uses in 51 sources, each rewritten by a lexer-aware pass that skips comments and string literals, with the
+import added outside any CPP region and ordered. Qualified reads of strict bytes or text were already strict and are
+unchanged. The decoding is the locale decoding of before; only the descriptor's lifetime differs. `PortabilitySpec` now holds an
+absence guard (the rationale is the new entry in [the rationale](rationale.md)): no core or demo test source applies the lazy
+read, and its scan reports a Prelude read while leaving strict, qualified and quoted reads alone. Planting a lazy read in an unbuilt
+fixture file under the core test tree made the guard fail naming that file, and removing it restored the pass. The lazy-read row
+of [the legacy ledger](legacy_tracking_for_deletion.md) is deleted, and the six Done deferred phases whose scopes list an edited
+source, 2, 3, 4, 19, 20 and 24, are Active with a re-run sprint each (§ C).
+
+The complete host static gate (§ JJ) ran in the Linux CPU guest at its default soft open-file limit, 1,024, which the run
+recorded and never raised: `poetry run python -m hostbootstrap.check_code` passed, `poetry run python -m hostbootstrap.test_all`
+passed 463 tests, `cabal test all` from `core/` passed all 6,344 cases in 3,991.91 seconds with the isolated prefix control in 45.20
+seconds, and `cabal test all` from `demo/` passed its 407 cases in 60.31 seconds and, in the same run, the 6,344 core cases in
+3,881.11 seconds with the prefix control in 83.27 seconds and the live-provider component passing. No case failed with
+“Too many open files”; the baseline of 2026-12-15 at the same limit failed 95 of 6,123.
+
 #### Remaining Work
 
-Replace the lazy file reads in the core and demo test sources (about 430 uses in 52 sources) with strict reads, run
-the complete host static gate on one machine at its default soft open-file limit and record the limit and the
-totals under Validation, delete the lazy-read row from the legacy ledger, and set each expired Done deferred phase
-Active with the re-run it owes named.
+None.
 
-### Sprint 25.32: Whole-checkout source and policy audit [Planned]
+### Sprint 25.32: Whole-checkout source and policy audit [Done]
 
-**Status**: Planned
+**Status**: Done
 **Substrates**: none (static)
 **Contracts checked**: [documentation standard](../documents/documentation_standards.md), [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md).
 
@@ -1577,9 +1606,44 @@ An inventory and verdict for every required component, platform profile and stat
 
 Require zero skipped required inputs, zero unresolved hard findings and no migration baseline debt without a separately accepted scoped exception. Reject incomplete source discovery, fake receipt and candidate-authored waiver. Verify the ledger holds no remaining shape owned by a baseline phase, including the row Sprint 25.31 deletes, while rows owned by an acceptance phase stay tracked until that phase deletes them, and audit all code against the complete static gate.
 
+On 2026-12-22 the assembled checkout was qualified on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, at its default soft open-file limit of 524,288, which the runs recorded and did not raise. The same four host static legs also ran on 2026-12-21 in the Linux CPU guest at the Ubuntu default of 1,024, which Sprint 25.31 records. The results by owner:
+
+- **Foundation (core).** `cabal test all` from `core/` passed 6,343 of 6,344 cases in 4,148.69 seconds with the live-provider component and the isolated prefix control passing; the one failure was the focused documentation case, which refused a citation in the then-newly closed text of Sprint 25.25 and passed alone after the citation was corrected, and a later `cabal test all` from `demo/` ran the same 6,344 core cases in 3,721.39 seconds and all passed. The source analysis build passed, the source inventory and parser controls passed (3 and 50 cases), and the isolated core prefix control passed. The census of the quality package and the core package merged to 1,163 inputs, and the verifier accepted all 1,163 against the checkout and against a fresh copy of exactly those files. The structural readability scan of the core roster exited 0 with no failed coverage.
+- **Quality package.** The standalone documentation gate passed at the repository root, the focused governed documentation case passed, and the structural readability scan of the quality package exited 0 with no failed coverage. The digest of every one of the Done deferred phases matches the digest recorded in its evidence row; the six phases that Sprint 25.31 expired were re-run and re-recorded, and the validator refused each of them until its own re-run and accepted it afterwards.
+- **Python floor.** `poetry run python -m hostbootstrap.check_code` passed the formatter, linter and type checker over 13 source files, and `poetry run python -m hostbootstrap.test_all` passed 463 tests with the in-process coverage report at 100% and no uncovered statement or branch.
+- **Demo.** `cabal test all` from `demo/` passed the 407 demo cases in 28.10 seconds beside the core cases above. The demo inventory admitted 13 executable and 27 test authored inputs and the verifier accepted 60 copied inputs. Fourmolu and HLint were clean over the demo's own selection and the structural roster scan exited 0 with no failed coverage.
+- **Static rules and the interpreter guard.** `EffectSpec` holds interpreter text to the guest bootstrap, the named non-invocation file and the ledger-tracked file, and `PortabilitySpec` holds the test sources to strict reads. Each guard was shown to fail on a planted violation: a `bash` and a `-lc` literal in a core source, and a lazy read in an unbuilt fixture file under the test tree, each reported with the file and removed afterwards.
+- **Ledger.** Three rows remain in the legacy ledger and each is owned by the Windows and WSL2 acceptance phase: the installed-identity secret handling (Sprint 28.11), the demo's hand-built PowerShell text (Sprint 28.12) and the core PowerShell quoter (Sprint 28.13). The lazy-read row is deleted, and no row names a baseline phase.
+
 #### Remaining Work
 
-Qualify the assembled checkout and record the actual per-component and per-policy results.
+None.
+
+
+### Sprint 25.33: Re-run the declared gate after the NVIDIA acceptance fixes [Active]
+
+**Status**: Active
+**Implementation**: none — this sprint records a run
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md).
+
+#### Objective
+
+The NVIDIA acceptance phase's first live runs on this tree found two defects, and the fixes edit paths this phase's `**Evidence covers**` names: the demo's assertions read a durable file with a local `cat` that the interpreter refuses in the outer host's own frame, and the core's retained-cluster release resolved every cluster as the kind driver, so a Linux GPU cluster was looked up where its records do not live. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its `**Evidence covers**` paths no longer matches. Re-run the phase's declared gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate unchanged and record the actual results and the measured digest. This sprint has no current-tree run.
+
+#### Remaining Work
+
+- Re-run the declared gate on its machine and record the dated evidence and covers digest before marking the sprint `Done`.
 
 ## Recorded runs
 
@@ -1594,14 +1658,7 @@ pass ; covers in-gate
 
 ## Remaining Work
 
-- Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module, a named
-  non-invocation list and a named ledger-tracked list.
-
-- Sprint 25.31: Replace the lazy file reads in the core and demo test sources with strict reads, and run the
-  complete host static gate on the one machine that closes the phase at its default open-file limit.
-
-- Sprint 25.32: Qualify the assembled checkout, verify the legacy ledger holds no shape a baseline phase owns,
-  and record the actual per-component and per-policy results.
+- Sprint 25.33: re-run the declared gate after the NVIDIA acceptance fixes and record its dated evidence and covers digest.
 
 ## Documentation Requirements
 

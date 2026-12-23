@@ -10,7 +10,7 @@ and `cabal test --offline reverse-traversal-controls --test-show-details=direct`
 qualify the owned reverse traversal order mutation on the isolated prefix.
 **Gate kind**: deferred
 **Evidence covers**: `quality/scopes/17.yaml`
-**Gate evidence**: 2026-12-19 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot matching the working scope ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` (6,332 of 6,332 core cases in 3,484.77 s at open-file soft limit 524,288, both quality controls passed, opt-in provider confirmation absent) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` (1/1 in 58.10 s) ; pass ; covers 9136164c9d1eeee7ae82f2b649a1377a249a41e45fae6f7796e9bca59e68db5b
+**Gate evidence**: 2026-12-20 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` (6335 of 6335 in 4760.64 s at open-file soft limit 524,288, both quality suites passed, live provider confirmation absent) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` (1 of 1 in 94.66 s) ; pass ; covers 70275ac55344e4e111cac75badd67b50739b55d988c5d9c89a3feb6c9e066ade
 
 > **Purpose**: Interpret one project plan recursively under a single root coordinator, execute each remote
 > frame through a storeless child executor, and unwind the same plan child-first for reverse verbs and failed
@@ -10053,9 +10053,47 @@ limit was 524,288.
 
 None.
 
+### Sprint 17.78: Qualify the root journal with the retained WSL provider route [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+The shared root reverse driver selects the retained WSL provider at the exact plan node.
+Reachability uses its own prepared call while stop and delete use the local release call.
+
+#### Deliverables
+
+The root journal admits the prepared provider call before native work. Non-WSL providers
+use the existing root reverse protocol.
+
+#### Validation
+
+Run the prepared root reachability case in `TeardownSpec.hs` and the phase's declared core and
+reverse-traversal control gates. The native wall observation belongs to the Windows and WSL2 acceptance.
+
+On 2026-12-20, native x86_64 Ubuntu 24.04.5 passed the isolated `reverse-traversal-controls` case in
+122.30 seconds. The healthy candidate passed, and the compiled parent-first mutation failed the designated
+child-first assertion. The control passed again in 94.66 seconds after the route was bound to the existing
+rooted provider observation. Five exact cases in the built core test executable passed in 4.09 seconds,
+including the prepared root journal order, exact protected generation, and retained WSL refusal cases.
+The unfiltered core leg passed all 6,335 cases in 4,760.64 seconds, including real recursive
+process-boundary fixtures. The core-prefix control passed its single case and the source-inventory
+controls passed all three cases. The optional live provider suite reported the lane unrequested.
+The covers digest remained `70275ac55344e4e111cac75badd67b50739b55d988c5d9c89a3feb6c9e066ade`.
+
+#### Remaining Work
+
+None.
+
 ## Recorded runs
 
 These dated rows cover earlier commands and inputs. The header records the current scope's evidence.
+
+**Gate evidence**: 2026-12-19 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, private native source snapshot matching the working scope ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` (6,332 of 6,332 core cases in 3,484.77 s at open-file soft limit 524,288, both quality controls passed, opt-in provider confirmation absent) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` (1/1 in 58.10 s) ; pass ; covers 9136164c9d1eeee7ae82f2b649a1377a249a41e45fae6f7796e9bca59e68db5b
 
 **Gate evidence**: 2026-12-18 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, and its dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-progress --test-option=--color=never` from guest `core/` with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s) and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` ; pass ; covers 8b3886198d459a58e18a0607883e4f8269892b2f8714c9eb526b508d55d1dba4
 **Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reverse-traversal-controls --test-show-details=direct` from `quality/reverse-traversal/` ; pass ; covers fc45e4bcb239ce83e05a64b5dfd67e7b85df79d2be291f748c2b5748b9fed34b

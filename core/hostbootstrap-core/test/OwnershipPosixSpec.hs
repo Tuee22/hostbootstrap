@@ -74,7 +74,7 @@ import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
 import System.Directory (createDirectory, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, removeDirectory, removeFile, renameDirectory, renameFile)
 import System.FilePath ((</>))
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStrLn, readFile', stderr)
 import System.IO.Temp (withSystemTempDirectory)
 #ifndef mingw32_HOST_OS
 import System.IO.Temp (withTempDirectory)
@@ -485,7 +485,7 @@ manifestSourceGuard :: IO ()
 manifestSourceGuard = do
     current <- getCurrentDirectory
     root <- findRepoRoot current >>= maybe (assertFailure "could not find repository root") pure
-    source <- readFile (root </> "core" </> "hostbootstrap-core" </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
+    source <- readFile' (root </> "core" </> "hostbootstrap-core" </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
     clauses <-
         mapM
             (\name -> either assertFailure pure (SourceGuard.haskellDefinitionClauseTokens name source))
@@ -688,8 +688,8 @@ manifestRemainderTests =
         ByteString.readFile (fixture </> "tree" </> "file") >>= (@?= "owned bytes")
     , testCase "the private producer checks both clauses before native effects" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            source <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Remainder.hs")
-            description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            source <- readFile' (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Remainder.hs")
+            description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- OwnershipFixture.expectRight (SourceGuard.effectiveMainExposedModules description)
             let remainderModule = "HostBootstrap.Ownership.Remainder"
             assertBool "the composition is not a main-library reexport" (notElem remainderModule exposed)

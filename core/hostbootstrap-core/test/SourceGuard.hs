@@ -29,6 +29,7 @@ module SourceGuard (
     moduleExportTokens,
     countHaskellIdentifier,
     countHaskellTokenSequence,
+    quotedLiteralTokensIn,
     ownershipComputationViolations,
     unproducedAuthorityErrorConstructors,
     countPosixAbsoluteLiteralApplications,
@@ -72,6 +73,7 @@ import Data.List (groupBy, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortO
 import HostBootstrap.DocValidator (findRepoRoot)
 import System.Directory (doesDirectoryExist, doesFileExist, getCurrentDirectory, listDirectory)
 import System.FilePath (dropExtension, makeRelative, normalise, splitDirectories, takeExtension, (<.>), (</>))
+import System.IO (readFile')
 import Test.Tasty.HUnit (assertFailure)
 
 {- | Run an action with this package's root and one source root beneath it.
@@ -267,12 +269,12 @@ listHaskellSources directory = do
 readHaskellSources :: FilePath -> IO [(FilePath, String)]
 readHaskellSources directory = do
     paths <- listHaskellSources directory
-    traverse (\path -> (,) path <$> readFile path) paths
+    traverse (\path -> (,) path <$> readFile' path) paths
 
 readPackageDescription :: IO String
 readPackageDescription =
     withPackageSourceIn [] $ \packageRoot _ ->
-        readFile (packageRoot </> "hostbootstrap-core.cabal")
+        readFile' (packageRoot </> "hostbootstrap-core.cabal")
 
 -- | One component and the source directories its own and imported fields name.
 data ComponentStanza = ComponentStanza
@@ -318,7 +320,7 @@ libraryModulePath packageRoot description moduleName = do
             [normalise (packageRoot </> directory </> moduleSourcePath moduleName) | directory <- librarySourceDirs description]
     case candidates of
         [path] -> do
-            source <- readFile path
+            source <- readFile' path
             case declaredModuleName source of
                 Just declared | declared == moduleName -> pure path
                 _ -> assertFailure ("library source does not declare " <> moduleName <> ": " <> path)
@@ -344,7 +346,7 @@ readLibrarySources packageRoot description = do
   where
     sourceName (name, _, _) = name
     readSource path = do
-        source <- readFile path
+        source <- readFile' path
         case declaredModuleName source of
             Just name -> pure (name, path, source)
             Nothing -> assertFailure ("library source has no module declaration: " <> path)
@@ -562,11 +564,11 @@ forEachTestSourceBut :: FilePath -> (FilePath -> String -> IO ()) -> IO ()
 forEachTestSourceBut owner check = withPackageSourceIn [] checkPackage
   where
     checkPackage packageRoot _ = do
-        description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+        description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
         paths <- listTestSources packageRoot description
         forM_ paths (checkSource packageRoot)
     checkSource packageRoot path =
-        unless (relative == owner || relative == "test/" <> owner) (readFile path >>= check relative)
+        unless (relative == owner || relative == "test/" <> owner) (readFile' path >>= check relative)
       where
         relative = repoRelativePath packageRoot path
 
@@ -1073,6 +1075,22 @@ moduleImportTokens expected source =
             Just (_, afterAlias) -> dropPostModuleDecorators afterAlias
             Nothing -> remaining
     dropPostModuleDecorators remaining = remaining
+
+{- | The string literals of a source that spell one of the named texts, in source order.
+
+Each result is the literal's own text without its quotes. The lexical pass the
+other guards use drops comments first, so a commented-out interpreter name is
+not a site, and a literal is one token, so an interpreter name inside a longer
+literal is not either.
+-}
+quotedLiteralTokensIn :: [String] -> String -> [String]
+quotedLiteralTokensIn spellings source =
+    [ literal
+    | token <- haskellTokens source
+    , isQuotedToken token
+    , let literal = init (drop 1 token)
+    , literal `elem` spellings
+    ]
 
 countHaskellIdentifier :: String -> String -> Int
 countHaskellIdentifier identifier = length . filter (== identifier) . haskellTokens

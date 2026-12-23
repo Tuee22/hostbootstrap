@@ -36,6 +36,7 @@ import System.Directory (
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (equalFilePath, pathSeparator, takeBaseName, takeDirectory, takeFileName, (<.>), (</>))
+import System.IO (readFile')
 import System.IO.Temp (createTempDirectory, withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
 import qualified System.Process as Process
@@ -5372,7 +5373,7 @@ resolvePublicCompiler paths@(CompilerPaths _ localPackageDb _) = do
     mainConf <-
         uniqueRegistration localPackageDb "main hostbootstrap-core" $ \name ->
             "hostbootstrap-core-" `isPrefixOf` name && "-inplace.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> mainConf)
+    registration <- readFile' (localPackageDb </> mainConf)
     mainUnit <-
         case listToMaybe
             [ unitId
@@ -5389,7 +5390,7 @@ resolveTestingCompiler paths@(CompilerPaths _ localPackageDb _) = do
         uniqueRegistration localPackageDb "lifecycle-transaction-internal" $ \name ->
             "hostbootstrap-core-" `isPrefixOf` name
                 && "-inplace-lifecycle-transaction-internal.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> testingConf)
+    registration <- readFile' (localPackageDb </> testingConf)
     testingUnit <- case SourceGuard.fieldValues "id" registration of
         [unitId] -> pure unitId
         observed ->
@@ -5402,7 +5403,7 @@ resolveRepresentationCompiler paths@(CompilerPaths _ localPackageDb _) = do
         uniqueRegistration localPackageDb "lifecycle-representation-internal" $ \name ->
             "hostbootstrap-core-" `isPrefixOf` name
                 && "-inplace-lifecycle-representation-internal.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> representationConf)
+    registration <- readFile' (localPackageDb </> representationConf)
     representationUnit <- case SourceGuard.fieldValues "id" registration of
         [unitId] -> pure unitId
         observed ->
@@ -5415,7 +5416,7 @@ resolveOwnershipCompiler paths@(CompilerPaths _ localPackageDb _) = do
         uniqueRegistration localPackageDb "ownership-internal" $ \name ->
             "hostbootstrap-core-" `isPrefixOf` name
                 && "-inplace-ownership-internal.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> ownershipConf)
+    registration <- readFile' (localPackageDb </> ownershipConf)
     ownershipUnit <- case SourceGuard.fieldValues "id" registration of
         [unitId] -> pure unitId
         observed -> fail ("expected exactly one ownership-unit id in " ++ ownershipConf ++ ", observed " ++ show observed)
@@ -5425,7 +5426,7 @@ resolveFailedUpCompiler :: CompilerPaths -> IO PublicCompiler
 resolveFailedUpCompiler paths@(CompilerPaths _ localPackageDb _) = do
     failedUpConf <- uniqueRegistration localPackageDb "failed-up-internal" $ \name ->
         "hostbootstrap-core-" `isPrefixOf` name && "-inplace-failed-up-internal.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> failedUpConf)
+    registration <- readFile' (localPackageDb </> failedUpConf)
     failedUpUnit <- case SourceGuard.fieldValues "id" registration of
         [unitId] -> pure unitId
         observed -> fail ("expected exactly one failed-Up unit id in " ++ failedUpConf ++ ", observed " ++ show observed)
@@ -5437,7 +5438,7 @@ resolveRootedCatalogCompiler :: CompilerPaths -> IO PublicCompiler
 resolveRootedCatalogCompiler paths@(CompilerPaths _ localPackageDb _) = do
     implementationConf <- uniqueRegistration localPackageDb "handoff-implementation-internal" $ \name ->
         "hostbootstrap-core-" `isPrefixOf` name && "-inplace-handoff-implementation-internal.conf" `isSuffixOf` name
-    registration <- readFile (localPackageDb </> implementationConf)
+    registration <- readFile' (localPackageDb </> implementationConf)
     implementationUnit <- case SourceGuard.fieldValues "id" registration of
         [unitId] -> pure unitId
         observed -> fail ("expected exactly one implementation unit id in " ++ implementationConf ++ ", observed " ++ show observed)

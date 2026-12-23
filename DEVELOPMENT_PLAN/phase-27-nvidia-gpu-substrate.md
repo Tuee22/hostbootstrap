@@ -1,6 +1,6 @@
 # Phase 27 — NVIDIA GPU substrate
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: nvidia
 **Gate**: one composite gate, every part of it run on the one machine this phase declares — an x86_64 Linux machine
@@ -13,6 +13,7 @@ On the x86_64 Linux gate host that same machine is, `cabal build all` from `core
 host-native, each recorded with its own dated evidence.
 Also run the standalone documentation and structural tools natively on x86_64 Ubuntu against the final source and policy identity.
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-23 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, NVIDIA GeForce RTX 3090 on driver 595.112.07, Docker 29.10.1, GHC 9.12.4, Cabal 3.16.1.0, at soft open-file limit 524,288 ; repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test init` then `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all` reporting 10 of 10 passed in 4 h 49 min, followed by the terminal ownership audit, `cabal build all` from `core/`, `cabal test all` from `core/` (6,345 of 6,345 in 4,905.91 s), `cabal test all` from `demo/` (408 demo cases and 6,345 core cases), `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the repository root, and the standalone documentation, source inventory and structural readability tools ; pass ; covers 1ca3788ac4801583b67689722963705ba61de0935cc8e8844e12a0f85bd06ca9
 **Evidence covers**: `quality/scopes/27.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `tests` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml` `demo/README.md` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/documents` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md`
 
 > **Purpose**: Add the GPU realizations — the accelerator-capable cluster driver and the CUDA worker — and
@@ -895,9 +896,9 @@ After recording closure, the native focused `DocValidatorSpec` check passes 11/1
 
 None.
 
-### Sprint 27.11: NVIDIA acceptance of the current source tree [Active]
+### Sprint 27.11: NVIDIA acceptance of the current source tree [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
 **Contracts checked**: `documents/engineering/testing.md`
@@ -922,21 +923,25 @@ gate-host run on that same machine.
 
 #### Validation
 
-Run the repository Python bootstrapper's `poetry run hostbootstrap run --project-root demo test init`,
-then the phase's declared `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all` on a native
-Linux host with an NVIDIA GPU, followed by the terminal ownership audit. Record the actual results and
-the digest measured over this phase's `**Evidence covers**` paths. This sprint has no current-tree run.
+On 2026-12-22 and 2026-12-23 the declared live matrix ran on matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS (Linux 7.0.0-44-generic), with an NVIDIA GeForce RTX 3090 on driver 595.112.07, Docker 29.10.1, GHC 9.12.4 and Cabal 3.16.1.0, at its default soft open-file limit of 524,288. It ran from a demo state with no generated configuration, no protected store and an empty test-data directory, through the repository Python bootstrapper: test init, then test run with the nvidia-gpu gate and the all selection.
+
+The live runs found two product defects before they passed, and each fix is held by a unit case and a reviewed mutation. The fixes landed in core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs and demo/src/HostBootstrapDemo/Commands.hs, with their cases in core/hostbootstrap-core/test/ClusterBackendSpec.hs and demo/test/CommandsSpec.hs, the two pins in core/hostbootstrap-core/test/SealedExportInventory.hs and demo/test/JourneySpec.hs, and the scope in quality/scopes/27.yaml. The first run reported 3 of 12: the Direct lane's e2e-tabs and durable-readback assertions read a durable file with a local cat in the outer host's own frame, and the interpreter refuses an unregistered local executable, so each failed with "local executable is not a registered host tool: cat". The assertion leaf now reads a plain cat of one file natively in the outer host frame and sends every other leaf, and every read in a crossed frame, through the interpreter unchanged; the unit case reads a real file, reports a missing file as a failed read, and shows a crossed frame is not read natively. Mutations: the guard widened to every frame, and the CUDA and allocation cases named in the scope each failed their own case and were reverted. The next runs then reached the engine-owned destroy and recreate and failed with "release retained cluster: the cluster ownership record is absent": the core's retained-cluster release resolved every cluster as the kind driver, so a Linux GPU cluster was looked up under its kind state directory while its records live under the nvkind one. The release now resolves the host's own driver through the substrate, and the unit case pins both state directories and both node sets; the mutation that stops selecting the accelerator driver fails it. Two guards pinned the changed surfaces and were updated deliberately: the sealed export pin of the cluster backend now lists the pure resolver, and the journey pin now names the assertion leaf. A readability finding in the lazy-read guard of the documentation reconciliation phase was split into named steps so the core roster scans clean.
+
+Failed bring-ups leave state the next run refuses: after the image-build failure the harness reported its ownership records malformed and refused all ten rows. The state was archived outside the repository and the run directory, the leaked nvkind containers and their anonymous volumes were removed, and the matrix was rerun; the harness's own recovery did not settle a failed bring-up, which this sprint records rather than closes.
+
+The matrix on the final candidate, whose covers digest measured 1ca3788ac4801583b67689722963705ba61de0935cc8e8844e12a0f85bd06ca9 before the run and after it, reported 10 of 10 passed with the full-run verdict that gate nvidia-gpu passed all 10 expected rows, from 21:22:52Z to 02:11:58Z, 4 hours 49 minutes (contended by the guest runs of the same session); the same matrix on the earlier candidate passed 10 of 10 in 4 hours 4 minutes. The generated run configurations were run-40ab76da0305c for hello-world and run-412af3d2eddba for hello-universe. Every row passed in both variants: pristine-bootstrap, web-build, e2e-tabs, registry-persistence and durable-readback.
+
+Accelerator placement was observed rather than inferred: each of the four bring-ups reported "cluster reconcile: NVIDIA device plugin and allocatable GPU are ready" before the workload was released, and the daemon runs as an in-cluster pod that dials the web ClusterIP ingress. The browser journeys printed 48 receipts, 24 per variant run, all under the one deployment 3b504885043a660972e4998c3e38ca7ff6faca12055b55f544a25dbc28da7877. The direct registry Deployment and its owned record were observed across the engine's same-run destroy and recreate by the registry-persistence and durable-readback rows, each of which passed in both variants.
+
+The terminal ownership audit is clean: both run leases encode closed and both profiles available, no mode or data-root record remains, the generated Production configuration is gone while the operator's test configuration remains, the test-data directory exists and is empty, no container of the run survives, incus lists no instance, and the kind cluster and volumes that remain belong to another project's workload and were left untouched.
 
 #### Remaining Work
 
-- Run the declared live native Linux/NVIDIA matrix and the terminal ownership audit on the one machine this phase
-  declares.
-- Record the Direct Harness registry Deployment and ownership observations across destroy and recreation.
-- Record its dated evidence and the covers digest it measures before marking the sprint `Done`.
+None.
 
-### Sprint 27.12: Platform journey evidence [Planned]
+### Sprint 27.12: Platform journey evidence [Done]
 
-**Status**: Planned
+**Status**: Done
 **Substrates**: nvidia
 **Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
 
@@ -950,15 +955,15 @@ A native Ubuntu run with NVIDIA device and backend identity, required browser re
 
 #### Validation
 
-Run the phase’s existing full matrix and platform-specific obligations. Match every applicable Chromium, Firefox and WebKit journey to an actual terminal result, real backend/refusal, tool identity and observed cleanup. A CPU-only or wrong-host receipt cannot close the hardware obligation.
+The roster was reconciled against the receipts of the final matrix on native Ubuntu with the NVIDIA GPU, run under the one deployment 3b504885043a660972e4998c3e38ca7ff6faca12055b55f544a25dbc28da7877. Each variant run closed 24 receipts and the two runs closed 48: accelerator-add on linux-gpu in Chromium, Firefox and WebKit, accelerator-refusal for an invalid number, budget-api for the variant, budget-content, status-content and tabs-navigation in all three browsers, overview-content for the variant in all three browsers, bundle-served, marker-lifecycle, marker-method-refusal for delete and put, and unknown-route for the not-found, nested-api and private-daemon paths. The accelerator-add receipts carry the linux-gpu backend and the CUDA worker's own hits from the daemon, and the device was a real RTX 3090 with allocatable GPU observed before each workload. The browser, variant and backend identity of every receipt names its run and deployment, and the observed cleanup is the terminal audit recorded by Sprint 27.11. A CPU-only or wrong-host receipt cannot appear in this roster: the host classified as the Linux GPU substrate before the matrix was admitted.
 
 #### Remaining Work
 
-Record the real platform campaign and reconcile the complete routed journey roster.
+None.
 
-### Sprint 27.13: Gate-host acceptance on x86_64 Linux [Planned]
+### Sprint 27.13: Gate-host acceptance on x86_64 Linux [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
 **Contracts checked**: [platform testing](../documents/engineering/testing.md), [code checks](../documents/engineering/code_check_doctrine.md)
@@ -993,19 +998,13 @@ soft limit at 1,048,576.
 
 #### Validation
 
-Record the host's soft open-file limit (`ulimit -Sn`) and leave it at the default. Run `cabal build all` from `core/`
-and the four commands of § JJ, each as a separate invocation, then the standalone documentation and structural tools,
-and measure this phase's covers digest with the quality tool's `digest` command before and after. Verify the source
-inventory, UTF-8, case and path handling, required CPP coverage, tool and policy identity, and retained warnings. A
-run on another gate host, or at a raised open-file limit, does not close this sprint. This sprint has no current-tree
-run.
+On 2026-12-23 the host static gate ran natively on matt-caledon-desktop at its default soft open-file limit of 524,288, recorded beside each run, against the final candidate whose covers digest measured 1ca3788ac4801583b67689722963705ba61de0935cc8e8844e12a0f85bd06ca9 before and after: cabal build all from core passed, cabal test all from core passed 6,345 of 6,345 in 4,905.91 seconds with its isolated prefix control and source-inventory controls passing, cabal test all from demo passed the 408 demo cases in 48.46 seconds beside the same 6,345 core cases in 5,742.94 seconds, poetry run python -m hostbootstrap.check_code passed over 13 source files, and poetry run python -m hostbootstrap.test_all passed with in-process coverage at 100%. An earlier sweep of the previous candidate failed two source guards that pin the changed surfaces; they were updated, rerun alone, and the complete sweep above is the confirming run on the final candidate.
+
+The standalone tools ran as ordinary native processes: the documentation gate passed, the source inventory census merged to 1,163 inputs and the verifier accepted all 1,163 against the checkout and against a fresh copy of exactly those files, the demo census accepted 60, the source-inventory and source-parser controls passed 3 and 50 cases, the isolated core-prefix and cluster-ownership controls passed, and the structural readability scan of the quality package, the core roster and the demo roster each exited 0 with no failed coverage and no outstanding hard finding. The tool receipt names GHC 9.12.4, Cabal 3.16.1.0, Fourmolu 0.19.0.1, HLint 3.10, the readability catalog under the quality policy directory and the platform branches of x86_64 Linux. The Windows-only and macOS-only source branches are compiled out on this family; the portability and platform-absence guards in the core suite ran and passed on it, and the Windows and Apple families' own totals belong to their acceptance phases.
 
 #### Remaining Work
 
-- Run `cabal build all` from `core/`, the four commands of the host static gate, and the standalone documentation and
-  structural tools on the NVIDIA machine's x86_64 Ubuntu host at its default open-file limit.
-- Record the soft limit, each command's totals, the quality-tool receipt, the covers digest measured before and
-  after, and the dated `**Gate evidence**` row before marking the sprint `Done`.
+None.
 
 ## Recorded runs
 
@@ -1033,16 +1032,7 @@ covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
 
 ## Remaining Work
 
-- Sprint 27.11: re-run the declared live native Linux/NVIDIA matrix and terminal ownership audit against
-  the covered source tree on the one machine this phase declares, then record dated gate evidence with its
-  measured digest.
-
-- Sprint 27.12: Record the real platform campaign and reconcile the complete routed journey roster.
-
-- Sprint 27.13: record the x86_64 Linux gate-host run on that same machine — `cabal build all` from `core/`, the four
-  commands of the host static gate (§ JJ) at the host's default open-file limit, and the standalone documentation and
-  structural tools natively on x86_64 Ubuntu — with the soft limit, the covers digest measured before and after, and
-  the dated evidence row.
+None.
 
 ## Documentation Requirements
 

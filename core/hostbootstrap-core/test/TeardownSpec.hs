@@ -93,6 +93,7 @@ import System.Directory (getCurrentDirectory)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Process (readProcessWithExitCode)
@@ -3041,8 +3042,8 @@ preparationTests =
             description <- SourceGuard.readPackageDescription
             modePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Mode"
             preparationPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Teardown.Preparation"
-            modeSource <- readFile modePath
-            preparationSource <- readFile preparationPath
+            modeSource <- readFile' modePath
+            preparationSource <- readFile' preparationPath
             let contains fragment source = SourceGuard.haskellTokens fragment `isInfixOf` SourceGuard.haskellTokens source
             assertBool
                 "mode wire has only production and harness constructors"
@@ -4004,6 +4005,7 @@ forestTests =
             source <- Text.unpack <$> TextIO.readFile entryPath
             driver <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runRootProjectReverseLifecycleEntryWithReach" source)
             journal <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runPreparedRootJournal" source)
+            wsl <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "prepareRootWslProvider" source)
             let retains definition fragment = SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens fragment) (unwords definition) == 1
             assertBool "the forest's pre-descent offer runs the root reach" $
                 retains driver "driveTeardownForest forest ( \\pre -> do outcome <- runReach store pre"
@@ -4012,6 +4014,13 @@ forestTests =
                     && retains driver "(preDescentStepJournalKey pre) ReachFrame perform"
             assertBool "only deleting work publishes a resource release" $
                 retains journal "action `elem` [DeleteFrame, DeleteCluster, ReleaseResource]"
+            assertBool "prepared WSL reachability and release both use the root journal" $
+                retains driver "prepareRootWslProviderReach cfg store plan pre"
+                    && retains driver "prepareRootWslProviderRelease cfg store plan (lifecycleCursorFrame cursor) (localWorkKey local) (localWorkAction local)"
+            assertBool "the WSL provider generation comes from the exact protected resource record" $
+                retains wsl "observeRootedResourceInEntryKernel protected recordFrame digest resource"
+                    && retains wsl "observeRootedProviderGenerationInEntryKernel protected identity row"
+                    && retains wsl "transact backend (RetainedProviderGeneration digest resource current) gate"
     , testCase "unreachable provider prevents the reverse driver from descending" $ do
         descents <- newIORef (0 :: Int)
         let recorder _cfg _action = pure (TeardownFailed "provider unreachable")

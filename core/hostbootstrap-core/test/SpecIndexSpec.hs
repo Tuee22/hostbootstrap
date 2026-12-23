@@ -22,6 +22,7 @@ import SourceGuard (
  )
 import qualified SourceGuard
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -34,8 +35,8 @@ tests =
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 ownerPath <- requiredModulePath packageRoot "HostBootstrap.Config.Class.Internal"
                 SourceGuard.repoRelativePath packageRoot ownerPath @?= "internal/handoff-implementation/HostBootstrap/Config/Class/Internal.hs"
-                ownerSource <- readFile ownerPath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                ownerSource <- readFile' ownerPath
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 librarySource <- requiredMainLibraryStanza cabalSource
                 sources <- readProductionSources packageRoot
                 publicExports <- readPublicModuleExports packageRoot
@@ -105,14 +106,14 @@ tests =
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 ownerPath <- requiredModulePath packageRoot "HostBootstrap.Service.Internal"
                 SourceGuard.repoRelativePath packageRoot ownerPath @?= "internal/handoff-implementation/HostBootstrap/Service/Internal.hs"
-                ownerSource <- readFile ownerPath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                ownerSource <- readFile' ownerPath
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 librarySource <- requiredMainLibraryStanza cabalSource
                 sources <- readProductionSources packageRoot
                 publicExports <- readPublicModuleExports packageRoot
                 ownerExports <-
                     requiredModuleExports "HostBootstrap.Service.Internal" ownerSource
-                serviceSource <- requiredModulePath packageRoot "HostBootstrap.Service" >>= readFile
+                serviceSource <- requiredModulePath packageRoot "HostBootstrap.Service" >>= readFile'
                 mapM_
                     ( \identifier -> do
                         SourceGuard.countHaskellIdentifier identifier ("type " ++ identifier ++ " = IO ()") @?= 1
@@ -211,8 +212,8 @@ tests =
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 tokenPath <- requiredModulePath packageRoot "HostBootstrap.Config.Schema.Internal"
                 SourceGuard.repoRelativePath packageRoot tokenPath @?= "internal/handoff-implementation/HostBootstrap/Config/Schema/Internal.hs"
-                tokenSource <- readFile tokenPath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                tokenSource <- readFile' tokenPath
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 librarySource <- requiredMainLibraryStanza cabalSource
                 sources <- readProductionSources packageRoot
                 publicExports <- readPublicModuleExports packageRoot
@@ -262,9 +263,9 @@ tests =
         , testCase "the public config and service facades keep their complete export lists" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 classSource <-
-                    requiredModulePath packageRoot "HostBootstrap.Config.Class" >>= readFile
+                    requiredModulePath packageRoot "HostBootstrap.Config.Class" >>= readFile'
                 serviceSource <-
-                    requiredModulePath packageRoot "HostBootstrap.Service" >>= readFile
+                    requiredModulePath packageRoot "HostBootstrap.Service" >>= readFile'
                 classExports <-
                     requiredModuleExports "HostBootstrap.Config.Class" classSource
                 serviceExports <-
@@ -470,7 +471,7 @@ withPackageSourceRoot = SourceGuard.withPackageSourceIn ["src"]
 
 readProductionSources :: FilePath -> IO [(String, FilePath, String)]
 readProductionSources packageRoot = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     sources <- SourceGuard.readLibrarySources packageRoot description
     pure
         [ entry
@@ -481,7 +482,7 @@ readProductionSources packageRoot = do
 
 readPublicModuleExports :: FilePath -> IO [(String, [String])]
 readPublicModuleExports packageRoot = do
-    cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
     sources <- SourceGuard.readLibrarySources packageRoot cabalSource
     let sourceByModule =
@@ -541,7 +542,7 @@ implementationSourceDirectories = librarySourceDirectories <> ["internal/handoff
 
 requiredModulePath :: FilePath -> String -> IO FilePath
 requiredModulePath packageRoot moduleName = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     path <- SourceGuard.libraryModulePath packageRoot description moduleName
     expected <-
         maybe (assertFailure ("no reviewed physical home for " <> moduleName)) pure $

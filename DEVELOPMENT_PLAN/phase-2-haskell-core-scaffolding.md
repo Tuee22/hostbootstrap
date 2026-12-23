@@ -19,7 +19,7 @@ machine: the [Apple Silicon acceptance phase](phase-26-apple-silicon-substrate.m
 [NVIDIA acceptance phase](phase-27-nvidia-gpu-substrate.md), and the
 [Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-17 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` ; pass ; covers bb6b68c21ba7e98fe258b236d27559ca4b96b10a8b19678774b7eeaf6029eb03
+**Gate evidence**: 2026-12-23 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and `cabal test all --test-show-details=direct --test-options=--hide-successes --test-options=--color=never` from `core/` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` ; pass ; covers 840b4ad545e0818308b1e71bc45eb057a34fb4d781a05dbc74b214a8bfbe2280
 **Evidence covers**: `quality/scopes/2.yaml`
 
 > **Purpose**: Establish the `hostbootstrap-core` package, its pinned compiler, and the generic CLI
@@ -1110,6 +1110,66 @@ The Phase 2 covers digest measured bb6b68c21ba7e98fe258b236d27559ca4b96b10a8b196
 #### Remaining Work
 
 None.
+
+### Sprint 2.16: Re-run the declared gate after the strict test reads and the interpreter guard [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The documentation reconciliation phase edits its core test sources: it adds the
+interpreter-token guard and replaces every lazy file read in the core and demo test sources with a strict
+read. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its
+`**Evidence covers**` paths no longer matches. Nothing in this phase's behavior changes. Re-run the phase's declared
+gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-22 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine at its default soft open-file limit of 524,288, which the run recorded and did not raise. `cabal build all` and `cabal test all` from `core/` passed 6,343 of 6,344 cases in 4,148.69 seconds, with the isolated prefix control in 56.57 seconds and the live-provider component passing; the one case that failed was the focused documentation case, which refused a citation in the then-newly closed text of the documentation reconciliation phase, and after the citation was corrected it passed alone in 71.08 seconds. The covers digest measured before and after the run was unchanged.
+
+From `quality/`: the isolated core prefix control passed in 43.75 seconds, the source-analysis build passed, the source inventory and parser controls passed (3 and 50 cases), the two inventories merged to 1,163 inputs and `verify` reported “Verified 1,163 copied inputs” both against the checkout and against a fresh copy of exactly those files, and both readability scans reported no failed coverage and exited 0.
+
+#### Remaining Work
+
+None.
+
+
+### Sprint 2.17: Re-run the declared gate after the NVIDIA acceptance fixes [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [development plan standards](development_plan_standards.md), [platform testing](../documents/engineering/testing.md)
+
+#### Objective
+
+The NVIDIA acceptance phase's first live runs on this tree found two defects, and the fixes edit paths this phase's `**Evidence covers**` names: the demo's assertions read a durable file with a local `cat` that the interpreter refuses in the outer host's own frame, and the core's retained-cluster release resolved every cluster as the kind driver, so a Linux GPU cluster was looked up where its records do not live. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its `**Evidence covers**` paths no longer matches. Re-run the phase's declared gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+On 2026-12-23 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 (Linux 7.0.0-44-generic) with GHC 9.12.4 and Cabal 3.16.1.0, the declared gate ran unchanged on this one machine at its default soft open-file limit of 524,288, which the run recorded and did not raise, against the final candidate whose covers digest measured 840b4ad545e0818308b1e71bc45eb057a34fb4d781a05dbc74b214a8bfbe2280 before the run and after it. `cabal build all` and `cabal test all` from `core/` passed 6,345 of 6,345 cases in 4,905.91 seconds, with the isolated prefix control passing in 74.15 seconds. An earlier sweep on the previous candidate failed one source guard that pins the cluster backend's export list; the pin was updated, the case passed alone, and the complete sweep above is the confirming run.
+
+From `quality/`: the source-analysis build passed, the source inventory and parser controls passed (3 and 50 cases), the isolated core prefix control passed in 101.12 seconds, the two inventories merged to 1,163 inputs and `verify` reported “Verified 1,163 copied inputs” both against the checkout and against a fresh copy of exactly those files, and both readability scans reported no failed coverage and exited 0 with no outstanding hard finding.
+
+#### Remaining Work
+
+None.
+
 
 ## Recorded runs
 

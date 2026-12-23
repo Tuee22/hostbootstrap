@@ -1,0 +1,53 @@
+phase: 25
+release: "0.1.0.0"
+commands:
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.check_code]
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.test_all]
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: demo
+    argv: [cabal, test, all]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, exe:hostbootstrap-quality, --, docs, --root, ..]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, hostbootstrap-source-quality, --, inventory, --root, .., --package, quality/hostbootstrap-quality.cabal, --components, quality/scopes/quality-components.txt, --flag, +governance-controls, --flag, +strict-warnings, --flag, +source-analysis]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, hostbootstrap-source-quality, --, inventory, --root, .., --package, core/hostbootstrap-core/hostbootstrap-core.cabal, --components, quality/scopes/core-components.txt]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, -fsource-analysis, hostbootstrap-readability, --, --root, .., --package, core/hostbootstrap-core/hostbootstrap-core.cabal, --sources, quality/scopes/core-readability.txt, --catalog, quality/policy/readability.json, --json]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, -fsource-analysis, hostbootstrap-readability, --, --root, .., --package, demo/hostbootstrap-demo.cabal, --sources, demo/quality/scopes/demo-readability.txt, --catalog, quality/policy/readability.json, --json]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - demo/hostbootstrap-demo:all default-enabled suites
+  - "hostbootstrap-core.EffectSpec.interpreter text lives only in the guest bootstrap, the named non-invocation list and the ledger-tracked list"
+  - "hostbootstrap-core.EffectSpec.the ledger-tracked interpreter entry is paired with its legacy ledger row"
+  - "hostbootstrap-core.EffectSpec.an interpreter invocation under a path on no list is reported with the path and the token"
+  - "hostbootstrap-core.EffectSpec.a ledger-tracked entry whose tokens are gone is reported as leaving the list with its ledger row"
+  - "hostbootstrap-core.EffectSpec.a ledger-tracked file carrying a token its entry does not name is reported with that token"
+  - "hostbootstrap-core.EffectSpec.a comment or a longer literal is not an interpreter site"
+  - "hostbootstrap-core.PortabilitySpec.no core or demo test source reads a file lazily"
+  - "hostbootstrap-core.PortabilitySpec.the lazy-read scan reports a Prelude read and leaves strict, qualified and quoted reads alone"
+  - "hostbootstrap-core.DocValidatorSpec.governed documentation conforms to the standard"
+mutations:
+  - interpreter-token-outside-guest-bootstrap
+  - lazy-read-in-test-source
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - core/hostbootstrap-core/test/EffectSpec.hs
+  - core/hostbootstrap-core/test/PortabilitySpec.hs
+  - core/hostbootstrap-core/test/SourceGuard.hs
+  - demo/test/SourceGuard.hs
+  - DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md
+  - DEVELOPMENT_PLAN/rationale.md
+oracles:
+  - quality/policy/readability.json
+  - quality/scopes/core-components.txt
+  - quality/scopes/core-readability.txt
+  - quality/scopes/quality-components.txt
+  - demo/quality/scopes/demo-components.txt
+  - demo/quality/scopes/demo-readability.txt

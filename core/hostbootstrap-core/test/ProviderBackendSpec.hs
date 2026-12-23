@@ -1565,7 +1565,7 @@ wslRetainedGateCase = testCase "retained WSL reverse refuses another plan or ope
                         , generation{retainedGenerationResourceKey = key <> "-other"}
                         , generation{retainedGenerationNumber = 0}
                         ]
-                    failure = Failure (FailureDetail "validate WSL2 provider backend"
+                    failure = Failure (FailureDetail "reverse retained WSL provider"
                         "the reverse gate did not prepare this retained provider operation" DoNotRetry)
                     stop retained = runRetainedWsl2ProviderStop authority backend retained gate
                     destroy retained = runRetainedWsl2ProviderDelete authority backend retained gate
@@ -1813,7 +1813,7 @@ providerRecordCases =
     , testCase "provider share address admission precedes every store-opening route" $ do
         source <-
             SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot ->
-                readFile (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Provider" </> "Backend.hs")
+                readFile' (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Provider" </> "Backend.hs")
         let instanceEntry =
                 unlines
                     [ "withOwnedProviderTransactionMode existingOnly _cfg spec owner transaction ="
@@ -2369,7 +2369,7 @@ readBackendSource = do
     root <-
         findRepoRoot cwd
             >>= maybe (assertFailure ("could not locate repo root from " <> cwd)) pure
-    readFile
+    readFile'
         ( root
             </> "core"
             </> "hostbootstrap-core"
@@ -2434,7 +2434,7 @@ withDirectTools egressReport egressStatus use =
                 dockerRecorded
 
 readRecorded :: FilePath -> IO [String]
-readRecorded path = map trimReturn . lines <$> readFile path
+readRecorded path = map trimReturn . lines <$> readFile' path
   where
     trimReturn entry = case reverse entry of
         '\r' : rest -> reverse rest

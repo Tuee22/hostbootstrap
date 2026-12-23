@@ -169,7 +169,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitSuccess, exitWith)
 import System.FilePath (searchPathSeparator, takeFileName, (<.>), (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
-import System.IO (hGetContents, hPutStrLn, stderr, stdin, stdout)
+import System.IO (hGetContents, hPutStrLn, readFile', stderr, stdin, stdout)
 import System.Process (CreateProcess (env, std_in, std_out), ProcessHandle, StdStream (CreatePipe), createProcess, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode, terminateProcess, waitForProcess, withCreateProcess)
 import System.Timeout (timeout)
 import Test.Tasty (TestName, TestTree, testGroup)
@@ -190,8 +190,8 @@ tests =
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-effect-request" False False $ \root _ -> do
                     runPublicProcess root False "up" >>= (@?= ExitSuccess)
-                    readFile (root </> "stdio-probe") >>= (@?= "stdout redirected; stdin EOF\n")
-                    lines <$> readFile (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
+                    readFile' (root </> "stdio-probe") >>= (@?= "stdout redirected; stdin EOF\n")
+                    lines <$> readFile' (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
                     executable <- fixtureExecutable root
                     let projectName = normalizeExecutableIdentity executable
                     store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack projectName)
@@ -250,7 +250,7 @@ tests =
                     mapM_ (verifyRetainedChildSnapshots projectName store rows) catalogs
         , testCase "the next Harness run releases an externally killed run child-first" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
-                withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery-step-declared" False False $ \root _ -> do
                     executable <- fixtureExecutable root
                     let config = root </> Text.unpack (normalizeExecutableIdentity executable) <.> "dhall"
                     removeFile config
@@ -299,7 +299,7 @@ tests =
                     runPublicProcess root False "recover-harness-reinit" >>= (@?= ExitSuccess)
                     released <- registry <$> recoveredFixtureResources root executable
                     map (frameWire "released" `ByteStringChar8.isSuffixOf`) released @?= [True]
-                    removals <- lines <$> readFile (root </> "kubectl-calls")
+                    removals <- lines <$> readFile' (root </> "kubectl-calls")
                     assertBool ("the batch did not remove the retained Deployment once: " <> show removals) $
                         case removals of
                             [removal] -> "delete deployment/registry" `isInfixOf` removal
@@ -340,7 +340,7 @@ tests =
                     Text.lines <$> TextIO.readFile (root </> "forward-frames")
                         >>= (@?= ["vm-orchestrator-1", "vm-orchestrator-secondary"])
                     runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
-                    released <- lines <$> readFile (root </> "reverse-attempts")
+                    released <- lines <$> readFile' (root </> "reverse-attempts")
                     drop 2 released @?= ["root-secondary", "root"]
                     sortOn id (take 2 released) @?= ["vm-1", "vm-secondary"]
         , testCase "an admitted empty container frame settles from the root and completes" $
@@ -348,7 +348,7 @@ tests =
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-empty-container" False False $ \root _ -> do
                     runPublicProcess root False "up" >>= (@?= ExitSuccess)
                     -- The container frame ran its own authenticated child, which executed no node.
-                    lines <$> readFile (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1"])
+                    lines <$> readFile' (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1"])
                     crossings <- readCrossingEvents root
                     map fst crossings @?= ["incus", "docker"]
                     executable <- fixtureExecutable root
@@ -379,7 +379,7 @@ tests =
                         Just (status, output, diagnostic) ->
                             if mode == "1" then assertEqual (output <> diagnostic) ExitSuccess status
                                 else assertBool (output <> diagnostic) (status /= ExitSuccess)
-                    readFile (root </> "opening-replay") >>= (@?= (mode <> "\n"))) ["1", "nonce", "path", "foreign", "domain", "unsolicited", "descent-domain"]
+                    readFile' (root </> "opening-replay") >>= (@?= (mode <> "\n"))) ["1", "nonce", "path", "foreign", "domain", "unsolicited", "descent-domain"]
         , testCase "the installed root signer admits only the child's declared activation" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
               mapM_ (\mode -> withFixtureEnvironmentNamed "hostbootstrap-recursive-activation" False False $ \root _ -> do
@@ -427,8 +427,8 @@ tests =
                     let reason = if mode == "activation" then "the reverse coordinator carries no activation signer"
                             else "the reverse coordinator admits no config edge"
                     assertBool (output <> diagnostic) (("handoff relay: the plan names no such edge: " <> reason) `isInfixOf` (output <> diagnostic))
-                    readFile (root </> "reverse-relay-injected") >>= (@?= (mode <> "\n"))
-                    before <- readFile (root </> "reverse-relay-token-keys")
+                    readFile' (root </> "reverse-relay-injected") >>= (@?= (mode <> "\n"))
+                    before <- readFile' (root </> "reverse-relay-token-keys")
                     after <- fixtureAuthorityImage root executable
                     show (reverseRelayTokenKeys after) @?= before) ["config", "activation"]
         , testCase "public down unwinds the same two real process boundaries child-first" $
@@ -469,7 +469,7 @@ tests =
                     case result of
                         Nothing -> assertFailure "the natural-exit fixture timed out"
                         Just (status, _, diagnostic) -> assertEqual diagnostic ExitSuccess status
-                    lines <$> readFile (root </> "natural-exits") >>= (@?= ["child exited", "child exited"])
+                    lines <$> readFile' (root </> "natural-exits") >>= (@?= ["child exited", "child exited"])
         , testCase "public destroy unwinds the same two real process boundaries child-first" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironment False $ \root _ -> do
@@ -842,7 +842,7 @@ tests =
                     assertBool ("recovery refuses the unknown root effect: " <> show second <> " " <> take 1200 stderrText)
                         (second /= ExitSuccess && "EffectOutcomeUnknown" `isInfixOf` stderrText)
                     fixtureAuthorityImage root executable >>= (@?= before)
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     length (filter (== "root") attempts) @?= 1
                     assertRecordedChildOperations root "EffectOutcomeUnknown" ["project.root"]
         , testGroup "root-settlement-interruption"
@@ -868,7 +868,7 @@ tests =
                     (second, _, retryDiagnostic) <- readCreateProcessWithExitCode
                         (proc executable ["--hostbootstrap-recursive-lifecycle-root", "destroy"]){env = Just childEnvironment} ""
                     assertBool ("settled root reverse resumes: " <> retryDiagnostic) (second == ExitSuccess)
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     length (filter (== "root") attempts) @?= 1
               )
               (assertBool "the native POSIX ownership row is unavailable" (not posixOwnershipSupported))
@@ -883,7 +883,7 @@ tests =
                 withFixtureEnvironmentFor False True $ \root _ -> do
                     runPublicProcessFor root False True "up" >>= (@?= ExitSuccess)
                     runPublicProcessFor root False True "destroy" >>= (@?= ExitFailure 1)
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     attempts @?= ["container"]
                     assertRecordedChildOperations root "StepObservedTerminal" ["project.container"]
         , testCase "a throwing child reverse settles as failed and closes the frame" $
@@ -898,7 +898,7 @@ tests =
                         ""
                     status @?= ExitFailure 1
                     assertBool "the unsettled detail contains the callback exception" ("fixture reverse exception" `isInfixOf` stderrText)
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     length (filter (== "container") attempts) @?= 1
                     assertRecordedChildOperations root "StepObservedTerminal" ["project.container"]
                     before <- filter (Text.isPrefixOf "rooted-node-settlement." . fst) <$> fixtureAuthorityImage root executable
@@ -947,14 +947,14 @@ tests =
                     ambiguousVersion <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry duplicate ExpectAbsent duplicateBytes)
                     ambiguousImage <- fixtureAuthorityImage root executable
                     runPublicProcess root False "destroy" >>= (@?= ExitFailure 1)
-                    lines <$> readFile (root </> "reverse-attempts") >>= (@?= ["container"])
+                    lines <$> readFile' (root </> "reverse-attempts") >>= (@?= ["container"])
                     afterRefusal <- fixtureAuthorityImage root executable
                     let allKeys = map fst (ambiguousImage <> afterRefusal)
                         changed = [key | key <- allKeys, lookup key ambiguousImage /= lookup key afterRefusal]
                     changed @?= []
                     _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndDeleteProtectedRecord entry duplicate (ExpectVersion ambiguousVersion))
                     runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
-                    lines <$> readFile (root </> "reverse-attempts") >>= (@?= ["container", "container", "vm-extra", "vm", "root"])
+                    lines <$> readFile' (root </> "reverse-attempts") >>= (@?= ["container", "container", "vm-extra", "vm", "root"])
                     _ <- expectRight =<< withProtectedEntry store (\entry -> do
                         observed <- expectRight =<< readProtectedRecord entry legacy
                         original <- maybe (assertFailure "the legacy failure disappeared") pure observed
@@ -973,7 +973,7 @@ tests =
                             {env = Just (("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_EMPTY_REFUSAL", "1") : childEnvironment)}
                         ""
                     status @?= ExitSuccess
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     length (filter (== "container") attempts) @?= 1
                     assertRecordedChildOperations root "StepObservedTerminal" ["project.container"]
                     image <- fixtureAuthorityImage root executable
@@ -992,7 +992,7 @@ tests =
                     status @?= ExitFailure 1
                     let (_, oversized) = Text.breakOn "oversized" (Text.pack stderrText)
                     assertBool ("the observation exceeds a later bound: " <> Text.unpack (Text.take 240 oversized)) (Text.null oversized)
-                    attempts <- lines <$> readFile (root </> "reverse-attempts")
+                    attempts <- lines <$> readFile' (root </> "reverse-attempts")
                     length (filter (== "container") attempts) @?= 1
                     assertRecordedChildOperations root "StepObservedTerminal" ["project.container"]
         , testCase "the local provider reprobe kernel returns only nonce-bound observation data" $ do
@@ -1105,8 +1105,8 @@ genuinePackageCase =
                 assertBool ("the descent refused a genuine parent-stamped package: " <> take 2400 diagnostic) (status == ExitSuccess)
                 assertBool ("a child refused the admitted package: " <> take 2400 diagnostic)
                     (not ("the admitted dependency package" `isInfixOf` diagnostic))
-                lines <$> readFile (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
-                lines <$> readFile (root </> "admitted-packages") >>= (@?= ["vm: project:root", "container: project:root"])
+                lines <$> readFile' (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
+                lines <$> readFile' (root </> "admitted-packages") >>= (@?= ["vm: project:root", "container: project:root"])
                 runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
 
 {- | A provider package whose resource no descendant node depends on is never
@@ -1127,7 +1127,7 @@ unforwardedPackageCase =
                             {env = Just ([("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FOREIGN_PACKAGE", "resource")] <> childEnvironment)}
                         ""
                 assertBool ("the descent failed: " <> take 2400 diagnostic) (status == ExitSuccess)
-                lines <$> readFile (root </> "admitted-packages") >>= (@?= ["vm: ", "container: "])
+                lines <$> readFile' (root </> "admitted-packages") >>= (@?= ["vm: ", "container: "])
                 runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
 
 -- | Register the named provider package in the root's invocation carrier.
@@ -1139,7 +1139,7 @@ registerForeignFixturePackage execution variant = do
             Dependency.mkProviderRuntimeDependencyPackage (Dependency.MintedPlanBinding planCommitment scope) resource frame "origin" 9 "journal" "receipt" "runtime://provider/foreign" 100
     package <-
         expectRight =<< case variant of
-            "plan" -> (\childPlan -> build childPlan "production" "host-orchestrator-0" "project:root") . Text.pack <$> readFile (root </> "child-plan-digest")
+            "plan" -> (\childPlan -> build childPlan "production" "host-orchestrator-0" "project:root") . Text.pack <$> readFile' (root </> "child-plan-digest")
             "scope" -> pure (build rootPlan "harness:another-run" "host-orchestrator-0" "project:root")
             "frame" -> pure (build rootPlan "production" "another-frame" "project:root")
             "resource" -> pure (build rootPlan "production" "host-orchestrator-0" "core:unplanned")
@@ -1304,7 +1304,7 @@ crashedChildFixture root = do
     case result of
         Nothing -> assertFailure "child crash did not fail the root within the bound"
         Just (status, _, diagnostic) -> assertEqual diagnostic (ExitFailure 1) status
-    marker <- readFile (root </> "child-pid")
+    marker <- readFile' (root </> "child-pid")
     identity <- maybe (assertFailure "child pid is malformed") pure (readMaybe marker)
     gone <- timeout (5 * 1000000) (awaitFixtureProcessGone identity)
     gone @?= Just ()
@@ -1375,7 +1375,7 @@ interruptedRootFixture root = do
     -- The container's observation crossed its composed route from the root: through
     -- the VM's incus layer with the container's docker layer nested inside it, never
     -- along the container's single edge from the root.
-    crossingLines <- lines <$> readFile (root </> "crossings")
+    crossingLines <- lines <$> readFile' (root </> "crossings")
     let crossings = [crossing | Just crossing <- map readMaybe crossingLines] :: [(String, [String])]
     let frameChild (_, arguments) = "--hostbootstrap-frame-child" `elem` arguments
         observations = filter frameChild crossings
@@ -1650,7 +1650,7 @@ registryCredentialRouteCase credential =
                         <> maybe [] (const ["-e", registryAuthEnvVar]) credential
                         <> ["-w", "/", "fixture:image", "--hostbootstrap-lifecycle-child"]
             readCrossingEvents root >>= (@?= [("incus", providerArgs), ("docker", dockerArgs)])
-            readFile (root </> "registry-docker-environment")
+            readFile' (root </> "registry-docker-environment")
                 >>= (@?= show (fmap snd credential) <> "\n")
 
 recursiveFixtureEnvironment :: FilePath -> Bool -> Bool -> IO [(String, String)]
@@ -1697,11 +1697,11 @@ registryCycle name rootReads =
             writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
             cycleAt 1
             cycleAt 2
-            removals <- lines <$> readFile calls
+            removals <- lines <$> readFile' calls
             observed <- doesFileExist (root </> "kubectl-observations")
             assertEqual "whether the root read the declared object" rootReads observed
             when rootReads $ do
-                queries <- readFile (root </> "kubectl-observations")
+                queries <- readFile' (root </> "kubectl-observations")
                 assertBool ("the root did not read the unrecorded object store: " <> queries) ("deployment/object-store" `isInfixOf` queries)
             length removals @?= 2
             assertBool ("the removal did not name the retained Deployment: " <> show removals) (all ("deployment/registry" `isInfixOf`) removals)
@@ -1734,6 +1734,41 @@ registryDownThenDestroy name =
             mutations <- drop released <$> FakeCluster.recordedClusterMutations nativeRoot
             assertBool ("destroy deleted the released cluster again: " <> show mutations) (not (any ("delete" `isPrefixOf`) mutations))
             registryRebindAfterDown "hostbootstrap-recursive-managed-registry-rebind-native-reverse"
+            registryDownAfterRefusedUp "hostbootstrap-recursive-managed-registry-down-refused-rearm-native-reverse"
+
+registryDownAfterRefusedUp :: String -> IO ()
+registryDownAfterRefusedUp name =
+    withFixtureEnvironmentNamed name False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let stateDirectory = fixtureRegistryStateDirectory (Text.unpack (normalizeExecutableIdentity executable)) root
+        createDirectoryIfMissing True stateDirectory
+        writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
+        writeFile (root </> "registry-generation") "1"
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        (nativeRoot, _, _) <- seedNativeClusterExposure root
+        runPublicProcess root False "down" >>= (@?= ExitSuccess)
+        settled <- fixtureAuthorityImage root executable
+        runPublicProcess root False "down" >>= (@?= ExitSuccess)
+        fixtureAuthorityImage root executable >>= (@?= settled)
+
+        released <- recoveredFixtureResources root executable
+        assertBool "the terminal Down released the cluster and registry" $
+            length released == 2 && all (ByteStringChar8.isSuffixOf (frameWire "released") . snd) released
+        writeFile (root </> "refuse-renewed-up") "fixture\n"
+        runPublicProcess root False "up" >>= (@?= ExitFailure 1)
+        recoveredFixtureResources root executable >>= (@?= released)
+        reverseMutations <- FakeCluster.recordedClusterMutations nativeRoot
+        crossings <- readCrossingEvents root
+        runPublicProcess root False "down" >>= (@?= ExitSuccess)
+        readCrossingEvents root >>= (@?= crossings)
+        recoveredFixtureResources root executable >>= (@?= released)
+        FakeCluster.recordedClusterMutations nativeRoot >>= (@?= reverseMutations)
+        failedUpDown <- fixtureAuthorityImage root executable
+        runPublicProcess root False "down" >>= (@?= ExitSuccess)
+        fixtureAuthorityImage root executable >>= (@?= failedUpDown)
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        final <- fixtureAuthorityImage root executable
+        assertBool "the Destroy closed Production mode" (all (not . Text.isPrefixOf "mode." . fst) final)
 
 {- | @down@ releases the container frame's records and the retained cluster; the
 @up@ that follows rebinds the run the @down@ retained and records the registry
@@ -1780,7 +1815,7 @@ and carry the managed record. No cluster is created or probed.
 -}
 acquireFixtureCluster :: FilePath -> StepExecution scope planId -> IO StepObservation
 acquireFixtureCluster root execution = do
-    generation <- read <$> readFile (root </> "registry-generation")
+    generation <- read <$> readFile' (root </> "registry-generation")
     resolved <-
         either (assertFailure . show) pure $
             Reconcile.withNodeResourceOfKind execution ClusterResourceKind "core:deploy-kind" $ \cluster ->
@@ -1830,7 +1865,7 @@ answer; the settlement and its record are the production ones.
 -}
 acquireFixtureRegistry :: FilePath -> StepExecution scope planId -> IO StepObservation
 acquireFixtureRegistry root execution = do
-    generation <- read <$> readFile (root </> "registry-generation")
+    generation <- read <$> readFile' (root </> "registry-generation")
     gate <- stepExecutionPreparedGate execution >>= maybe (assertFailure "the registry node has no gate") pure
     resolved <-
         either (assertFailure . show) pure $
@@ -2098,7 +2133,7 @@ adoptedInterruptionProxy root executable readyPath =
                         Left _ -> terminateProcess child
                         Right message
                             | Protocol.protocolMessageTag message == Protocol.AcknowledgedTag -> do
-                                attempts <- lines <$> readFile (root </> "reverse-attempts")
+                                attempts <- lines <$> readFile' (root </> "reverse-attempts")
                                 attempts @?= ["container"]
                                 image <- fixtureAuthorityImage root executable
                                 assertBool "the container parent row is durably Adopted before interruption"
@@ -2612,9 +2647,9 @@ driveNativeDestroyInterruption =
             ("production\t" `ByteStringChar8.isPrefixOf` mode)
         assertBool "the applying finalizer was absent"
             (any (ByteStringChar8.isInfixOf "finalize-production-project") (retain "transaction."))
-        before <- lines <$> readFile (root </> "reverse-attempts")
+        before <- lines <$> readFile' (root </> "reverse-attempts")
         runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
-        lines <$> readFile (root </> "reverse-attempts") >>= (@?= before)
+        lines <$> readFile' (root </> "reverse-attempts") >>= (@?= before)
         runPublicProcess root False "up" >>= (@?= ExitSuccess)
         runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
 #endif
@@ -3082,7 +3117,10 @@ recoveredFixtureSteps root
         declaresClusterObjectProbe
             (ClusterObjectProbeDescription (hostPathAsPosixDescriptor (root </> "registry-state")) "fixture-registry" "default" "deployment" "registry")
             $ projectStep (either error id (projectStepId "deploy-registry")) ProjectManagedReverse "registry" (StepFrame "vm-orchestrator-1" "VM") (const (pure StepChanged))
-    provider = deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))
+    provider = declaredReverse (deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged)))
+    declaredReverse
+        | "step-declared" `isInfixOf` root = reversedBy (\_ _ -> pure (TeardownFailed "fixture: configless recovery called the live callback"))
+        | otherwise = id
     backend = IncusProviderProbe "fixture-vm" "fixture:image" "fixture-" (root </> "native-provider-store") 2 "2GiB" "12GiB"
 
 nativeProviderCompanionsFixture :: FilePath -> Bool
@@ -3111,7 +3149,7 @@ killLiveHarness root = do
         waitReady child = do
             present <- doesFileExist readyPath
             if present
-                then readFile readyPath >>= (@?= "ready\n")
+                then readFile' readyPath >>= (@?= "ready\n")
                 else do
                     status <- getProcessExitCode child
                     case status of
@@ -3375,9 +3413,13 @@ node name frame observation =
         when (name == "container") (mapM_ replaceFixtureExecuteReservation replaceReservation)
         activation <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_ACTIVATION"
         when (name == "container") (mapM_ (runFixtureActivation execution) activation)
+        refuseRenewed <- case (name, markerRoot) of
+            ("root", Just root) | "refused-rearm" `isInfixOf` root -> doesFileExist (root </> "refuse-renewed-up")
+            _ -> pure False
         case (name, crash) of
             ("container", Just "1") -> ioError (userError "fixture interrupted after preparation")
             ("container", Just "refusal") -> Exception.throwIO (SafetyRefusal "fixture safety refusal")
+            _ | refuseRenewed -> pure (StepConflict "ready" "failed" "fixture refused renewed Up before child descent")
             _ -> pure observation
 
 -- After the unrecorded fixture cluster settles, publish a released record for

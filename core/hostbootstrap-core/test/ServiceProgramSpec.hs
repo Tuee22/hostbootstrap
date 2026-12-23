@@ -30,6 +30,7 @@ import HostBootstrap.Service.Program
 import RoleLifecycleSpec (mutatingEffects, storeDraft, withRole)
 import System.Directory (createDirectoryIfMissing, doesFileExist, getModificationTime)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -149,7 +150,7 @@ programTests =
                 -- and no temporary remains beside it
                 let expectedPath = directory </> "web" </> "marker"
                 durablePathValue path @?= expectedPath
-                readFile expectedPath >>= (@?= "durable-v1")
+                readFile' expectedPath >>= (@?= "durable-v1")
                 doesFileExist (expectedPath <> ".tmp") >>= (@?= False)
     , testCase "a stale temporary does not change what readDurable returns and is replaced by the next write" $
         withSystemTempDirectory "hostbootstrap-service-durable" $ \directory ->
@@ -173,7 +174,7 @@ programTests =
                 seedJournal store "killed-before" 0 "unknown" (Text.pack (durablePathValue path)) (sha256Hex "durable-v1")
                 journalPhase store "killed-before" 0 >>= (@?= Just "unknown")
                 runDurable store "killed-before" authorization root (writeDurable path "durable-v1") >>= (@?= Right ())
-                readFile (durablePathValue path) >>= (@?= "durable-v1")
+                readFile' (durablePathValue path) >>= (@?= "durable-v1")
                 journalPhase store "killed-before" 0 >>= (@?= Just "done")
     , testCase "a durable write killed after the write is resolved by reprobe without a second write" $
         withSystemTempDirectory "hostbootstrap-service-journal" $ \directory ->

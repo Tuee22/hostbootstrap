@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
-module ResourceRecordSpec (tests, recordFixtureRecoveredResourceReleased, withRecoveryFixture, withRecoveryFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, withRecoveryRootFixtureFor, withRecoveryDestroyRootFixtureFor, withAlteredRecoveryFixture, withAlteredSnapshot, replaceSnapshotField, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, withCanonicalReleasedResourceFixture, resourceRecords, writeRawOpenRevision, wrongRecoveryMembership, allFrames, replaceFrame) where
+module ResourceRecordSpec (tests, recordFixtureDisposition, recordFixtureRecoveredResourceReleased, withRecoveryFixture, withRecoveryFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, withRecoveryRootFixtureFor, withRecoveryDestroyRootFixtureFor, withAlteredRecoveryFixture, withAlteredSnapshot, replaceSnapshotField, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, withCanonicalReleasedResourceFixture, resourceRecords, writeRawOpenRevision, wrongRecoveryMembership, allFrames, replaceFrame) where
 
 import Data.Bits (shiftL, shiftR, (.|.))
 import qualified Data.ByteString as ByteString

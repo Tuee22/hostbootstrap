@@ -33,6 +33,7 @@ import System.FilePath (takeFileName)
 import System.Directory (getCurrentDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -374,7 +375,7 @@ providerSource :: FilePath -> IO String
 providerSource sourceFile = do
     cwd <- getCurrentDirectory
     root <- findRepoRoot cwd >>= maybe (fail ("could not locate repository root from " ++ cwd)) pure
-    readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> sourceFile)
+    readFile' (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> sourceFile)
 
 hostBootstrapImports :: String -> [String]
 hostBootstrapImports = filter ("HostBootstrap." `isPrefixOf`) . SourceGuard.haskellImports

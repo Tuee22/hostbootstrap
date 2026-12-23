@@ -353,6 +353,7 @@ import System.Directory (createDirectory, createFileLink, doesDirectoryExist, do
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
+import System.IO (readFile')
 import System.IO.Error (ioeGetErrorType)
 import System.IO.Temp (withSystemTempDirectory)
 import System.IO.Unsafe (unsafePerformIO)
@@ -1957,12 +1958,12 @@ tests =
                                 key <- expectRight (mkRecordKey keyText)
                                 _ <- expectRight =<< withProtectedEntry store (\protected -> compareAndSwapProtectedRecord protected key ExpectAbsent bytes)
                                 retained <- expectRight =<< expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.observeRootedResourceInEntryKernel protected frameId digest operation)
-                                before <- readFile recorded
+                                before <- readFile' recorded
                                 mismatch <- ProviderBackend.observeRootedProvider host store other identity retained
                                 case mismatch of
                                     Left _ -> pure ()
                                     Right _ -> assertFailure "a foreign plan admitted the provider observation"
-                                readFile recorded >>= (@?= before)
+                                readFile' recorded >>= (@?= before)
                                 observed <- expectRight =<< ProviderBackend.observeRootedProvider host store plan identity retained
                                 ProviderBackend.recheckRootedProvider host store plan observed >>= (@?= Right ())
                                 writeFile (directory </> "docker-answer") (show (Nothing :: Maybe [String], "unavailable" :: String, 1 :: Int))
@@ -1988,12 +1989,12 @@ tests =
                                                     Left failure -> pure (Left failure)
                                                     Right Nothing -> fail "the provider record disappeared"
                                             )
-                                beforeStale <- readFile recorded
+                                beforeStale <- readFile' recorded
                                 stale <- ProviderBackend.recheckRootedProvider host store plan observed
                                 case stale of
                                     Left _ -> pure ()
                                     Right _ -> assertFailure "a stale root record admitted the provider recheck"
-                                readFile recorded >>= (@?= beforeStale)
+                                readFile' recorded >>= (@?= beforeStale)
         , testCase "rooted Incus provider observation refuses stopped and replaced instances without mutation" $
             withSystemTempDirectory "root-incus-observation" $ \directory -> do
                 let state = directory </> "state"
@@ -2954,9 +2955,9 @@ tests =
                     [descendsVia localContext plain]
         , testCase "exactly one private module renders the canonical reverse adapter" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
-                preparation <- readFile (packageRoot </> "internal" </> "reverse-descent" </> "HostBootstrap" </> "Teardown" </> "Preparation.hs")
+                preparation <- readFile' (packageRoot </> "internal" </> "reverse-descent" </> "HostBootstrap" </> "Teardown" </> "Preparation.hs")
                 internal <- readModuleSource packageRoot "HostBootstrap.Teardown.Internal"
-                executor <- readFile (packageRoot </> "internal" </> "reverse-executor" </> "HostBootstrap" </> "Teardown" </> "Executor" </> "Internal.hs")
+                executor <- readFile' (packageRoot </> "internal" </> "reverse-executor" </> "HostBootstrap" </> "Teardown" </> "Executor" </> "Internal.hs")
                 -- A rendering frames the domain as text; the failed-Up decoder only compares it.
                 let rendering = "Text \"hostbootstrap/reverse-descent-adapter\""
                     count source = length (filter (rendering `isInfixOf`) (lines source))
@@ -4206,7 +4207,7 @@ sourceBoundaryTests =
             SourceGuard.haskellDefinitionTokens "call" multipleClauses @?= Left "value definition is ambiguous: call"
         , testCase "Cabal exposes the facade and evidence leaves but hides both construction kernels" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
                 metadataUntrusted <- exposedOutsideTrustedImplementation cabalSource
@@ -4290,7 +4291,7 @@ sourceBoundaryTests =
                 facadePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Digest"
                 let qualityRoot = takeDirectory (takeDirectory packageRoot) </> "quality"
                     digestModule = "HostBootstrap.Quality.Digest"
-                qualityDescription <- readFile (qualityRoot </> "hostbootstrap-quality.cabal")
+                qualityDescription <- readFile' (qualityRoot </> "hostbootstrap-quality.cabal")
                 digestPath <- SourceGuard.libraryModulePath qualityRoot qualityDescription digestModule
                 plan <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile planPath
                 facade <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile facadePath
@@ -4714,7 +4715,7 @@ sourceBoundaryTests =
                 let cliSource = Text.unpack (TextEncoding.decodeUtf8 cliBytes)
                     constructSource = Text.unpack (TextEncoding.decodeUtf8 constructBytes)
                     internalSource = Text.unpack (TextEncoding.decodeUtf8 internalBytes)
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -5020,7 +5021,7 @@ sourceBoundaryTests =
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 handoffPath <- requiredModulePath packageRoot "HostBootstrap.ProjectPlan.Handoff.Internal"
                 handoffBytes <- ByteString.readFile handoffPath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 let handoffSource = Text.unpack (TextEncoding.decodeUtf8 handoffBytes)
                     handoff = normalizeHaskellSource handoffSource
                 sources <- readProductionSources packageRoot
@@ -5257,7 +5258,7 @@ sourceBoundaryTests =
                 projectionPath <- requiredModulePath packageRoot "HostBootstrap.ProjectPlan.Projection.Internal"
                 planBytes <- ByteString.readFile planPath
                 projectionBytes <- ByteString.readFile projectionPath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 let planSource = Text.unpack (TextEncoding.decodeUtf8 planBytes)
                     projectionSource =
                         Text.unpack (TextEncoding.decodeUtf8 projectionBytes)
@@ -5508,7 +5509,7 @@ sourceBoundaryTests =
         , testCase "post-open response families are closed and preserve their wire labels" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 relayPath <- requiredModulePath packageRoot "HostBootstrap.Handoff.Relay"
-                relaySource <- readFile relayPath
+                relaySource <- readFile' relayPath
                 let relay = normalizeHaskellSource relaySource
                 assertContains
                     "the response selector has exactly five constructors"
@@ -5557,7 +5558,7 @@ sourceBoundaryTests =
                 representationBytes <- ByteString.readFile representationPath
                 frameRolePath <- requiredModulePath packageRoot "HostBootstrap.Lifecycle.FrameRole"
                 frameRoleBytes <- ByteString.readFile frameRolePath
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 let catalogSource = Text.unpack (TextEncoding.decodeUtf8 catalogBytes)
                     catalog = normalizeHaskellSource catalogSource
                     representationSource = Text.unpack (TextEncoding.decodeUtf8 representationBytes)
@@ -5863,13 +5864,13 @@ sourceBoundaryTests =
         , testCase "the rooted frame session is root-selected, hidden, nominal, and request-inert" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 rootedPath <- requiredModulePath packageRoot "HostBootstrap.Lifecycle.Rooted"
-                rootedSource <- readFile rootedPath
+                rootedSource <- readFile' rootedPath
                 rootedBytes <- ByteString.readFile rootedPath
                 sessionSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Session"
                 catalogSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.RootedPlan"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -6355,7 +6356,7 @@ sourceBoundaryTests =
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Rooted"
                 entrySource <-
                     readModuleSource packageRoot "HostBootstrap.Command.LifecycleEntry"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 authorityExports <-
                     requiredModuleExports
                         "HostBootstrap.Authority.FailedUp.Internal"
@@ -6667,7 +6668,7 @@ sourceBoundaryTests =
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.FrameExecutor"
                 gateSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Prepared.Internal"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -6992,7 +6993,7 @@ sourceBoundaryTests =
                     readModuleSource packageRoot "HostBootstrap.Command.Child"
                 routeSource <-
                     readModuleSource packageRoot "HostBootstrap.Handoff.Process.Route"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -7169,7 +7170,7 @@ sourceBoundaryTests =
                     readModuleSource packageRoot "HostBootstrap.Handoff.Process.Route"
                 runtimeSource <-
                     readModuleSource packageRoot "HostBootstrap.Handoff.Runtime"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -7462,7 +7463,7 @@ sourceBoundaryTests =
                 sessionOwnerSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Rooted"
                 coordinatorSource <- readModuleSource packageRoot "HostBootstrap.Command.LifecycleEntry"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -7803,7 +7804,7 @@ sourceBoundaryTests =
                 nodeOwnerSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Rooted.Node"
                 coordinatorSource <- readModuleSource packageRoot "HostBootstrap.Command.LifecycleEntry"
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 sources <- readProductionSources packageRoot
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -8333,10 +8334,10 @@ sourceBoundaryTests =
                     , ("ReverseRootDestroyPending", 3)
                     , ("ReverseRootDownCommitted", 5)
                     , ("ReverseRootDestroyCommitted", 4)
-                    , ("ReverseRootDownTerminal", 8)
+                    , ("ReverseRootDownTerminal", 10)
                     , ("ReverseRootDestroyTerminal", 4)
-                    , ("encodeReverseRootIntent", 7)
-                    , ("decodeReverseRootIntent", 15)
+                    , ("encodeReverseRootIntent", 8)
+                    , ("decodeReverseRootIntent", 16)
                     , ("reverseRootIntentKey", 13)
                     , ("reverseRootIntentKeyForName", 6)
                     ]
@@ -8429,7 +8430,7 @@ sourceBoundaryTests =
                 filter (/= "HostBootstrap.Lifecycle.Transaction") reverseKeyLiteralSites
                     @?= ["HostBootstrap.Lifecycle.Mode"]
                 Text.count "reverse-root." (Text.pack modeSource) @?= 1
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 assertAbsent
                     "a Mode.Testing private-intent seam"
                     "HostBootstrap.Lifecycle.Mode.Testing"
@@ -9342,7 +9343,7 @@ sourceBoundaryTests =
                 publicExports <- readPublicModuleExports packageRoot
                 modulesExporting "withReauthorizedBoundPlanSnapshotKernel" publicExports
                     @?= ["HostBootstrap.ProjectPlan.Snapshot"]
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 assertAbsent
                     "a Snapshot.Testing reverse-root seam"
                     "HostBootstrap.ProjectPlan.Snapshot.Testing"
@@ -9703,7 +9704,7 @@ sourceBoundaryTests =
                 modulesExporting "withRootProjectReverseLifecycleEntry" publicExports @?= []
                 modulesExporting "withReverseRootTargetLifecycleCursorKernel" publicExports
                     @?= ["HostBootstrap.Lifecycle.Session"]
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 Text.count "HostBootstrap.Command.LifecycleEntry" (Text.pack cabalSource) @?= 1
                 mapM_
                     (\name -> assertAbsent "a reverse-root runtime testing seam" name cabalSource)
@@ -10150,7 +10151,7 @@ sourceBoundaryTests =
                 modulesExporting "withRehydratedSettledReverseDescentKernel" publicExports @?= []
                 modulesExporting "withVerifiedBoundReverseDescentReportKernel" publicExports @?= []
                 modulesExporting "withVerifiedBoundReverseDescentObservationsKernel" publicExports @?= []
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
                 let exposedModules = metadataPublic
@@ -10467,7 +10468,7 @@ sourceBoundaryTests =
                 modulesExporting "withPreparedRootReverseDescentKernel" publicExports @?= []
                 modulesExporting "ReverseDescent" publicExports @?= []
                 modulesExporting "PreparedReverseDescent" publicExports @?= []
-                cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 metadataPublic <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
                 let exposedModules = metadataPublic
@@ -10845,9 +10846,9 @@ sourceBoundaryTests =
                     readModuleSource packageRoot "HostBootstrap.ProjectPlan.Frame"
                 sessionSource <-
                     readModuleSource packageRoot "HostBootstrap.Lifecycle.Session"
-                description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 authorityKernelSource <-
-                    SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Authority.Kernel" >>= readFile
+                    SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Authority.Kernel" >>= readFile'
                 projectAuthoritySource <-
                     readModuleSource packageRoot "HostBootstrap.Authority.ProjectPlan"
                 let frame = normalizeHaskellSource frameSource
@@ -10973,12 +10974,12 @@ withPackageSourceRoot = SourceGuard.withPackageSourceIn ["src"]
 
 readProductionSources :: FilePath -> IO [(String, FilePath, String)]
 readProductionSources packageRoot = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     SourceGuard.readLibrarySources packageRoot description
 
 readPublicModuleExports :: FilePath -> IO [(String, [String])]
 readPublicModuleExports packageRoot = do
-    cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     exposed <- sort <$> either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
     sources <- readProductionSources packageRoot
     let sourceByModule =
@@ -11006,7 +11007,7 @@ readPublicModuleExports packageRoot = do
 
 requiredModulePath :: FilePath -> String -> IO FilePath
 requiredModulePath packageRoot moduleName = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     path <- SourceGuard.libraryModulePath packageRoot description moduleName
     expected <-
         maybe (assertFailure ("no reviewed physical home for " <> moduleName)) pure $
@@ -11055,7 +11056,7 @@ expectedModuleHomes =
     ]
 
 readModuleSource :: FilePath -> String -> IO String
-readModuleSource packageRoot moduleName = requiredModulePath packageRoot moduleName >>= readFile
+readModuleSource packageRoot moduleName = requiredModulePath packageRoot moduleName >>= readFile'
 
 requiredModuleExports :: String -> String -> IO [String]
 requiredModuleExports moduleName source =

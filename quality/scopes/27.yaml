@@ -1,0 +1,50 @@
+phase: 27
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, build, all]
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: demo
+    argv: [cabal, test, all]
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.check_code]
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.test_all]
+  - directory: .
+    argv: [poetry, run, hostbootstrap, run, --project-root, demo, test, init]
+  - directory: .
+    argv: [poetry, run, hostbootstrap, run, --project-root, demo, test, run, --gate, nvidia-gpu, all]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, exe:hostbootstrap-quality, --, docs, --root, ..]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - demo/hostbootstrap-demo:all default-enabled suites
+  - "hostbootstrap-demo.AcceleratorSpec.linux-gpu and windows-gpu use CUDA"
+  - "hostbootstrap-demo.AcceleratorSpec.CUDA source contains the real kernel"
+  - "hostbootstrap-demo.AcceleratorSpec.CUDA worker fails closed on runtime errors"
+  - "hostbootstrap-demo.CommandsSpec.linux-gpu selects the direct host-to-container nvkind chain"
+  - "hostbootstrap-demo.CommandsSpec.Direct NVIDIA allocation retries only a successful zero-capacity observation"
+  - "hostbootstrap-demo.CommandsSpec.accelerator daemon manifest requests a GPU only in the CUDA lane"
+  - "hostbootstrap-core.ClusterBackendSpec.a retained release resolves the host's own driver so a Linux GPU cluster is read where its records live"
+  - "hostbootstrap-demo.CommandsSpec.an assertion file read in the outer host frame is made natively and a crossed frame still goes through the interpreter"
+mutations:
+  - cuda-backend-selects-cpp-worker
+  - nvidia-allocation-retries-on-api-failure
+  - outer-host-assertion-read-through-the-interpreter
+  - retained-release-resolves-the-kind-driver-on-a-gpu-host
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs
+  - core/hostbootstrap-core/test/ClusterBackendSpec.hs
+  - demo/src/HostBootstrapDemo/Commands.hs
+  - demo/src/HostBootstrapDemo/Accelerator.hs
+  - demo/test/AcceleratorSpec.hs
+  - demo/test/CommandsSpec.hs
+  - documents/operations/demo_runbook.md
+oracles:
+  - quality/policy/readability.json
+  - quality/scopes/core-components.txt
+  - demo/quality/scopes/demo-components.txt

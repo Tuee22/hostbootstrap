@@ -15,6 +15,7 @@ import qualified SourceGuard as Source
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath (isAbsolute, takeDirectory, (</>))
+import System.IO (readFile')
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -54,6 +55,8 @@ tests =
         , testCase "the CPP-region scan reports a removed case and ignores an import" checkCppRegionForms
         , testCase "only SourceGuard walks a source tree" checkSourceWalkerOwner
         , testCase "the source-walker scan reports a directory listing that filters on .hs and ignores a file name" checkSourceWalkerForms
+        , testCase "no core or demo test source reads a file lazily" checkStrictFileReads
+        , testCase "the lazy-read scan reports a Prelude read and leaves strict, qualified and quoted reads alone" checkStrictReadForms
         , testCase "each portability guard names an existing rationale heading" checkRationaleHeadings
         ]
 
@@ -93,6 +96,40 @@ checkComparablePathOwner :: IO ()
 checkComparablePathOwner =
     Source.forEachTestSourceBut "SourceGuard.hs" $ \name source ->
         assertEqual (fixtureRationale <> ": " <> name) 0 (Source.countHaskellIdentifier "makeRelative" source)
+
+checkStrictFileReads :: IO ()
+checkStrictFileReads = Source.withPackageSourceIn [] (\packageRoot _ -> assertStrictReadsUnder packageRoot)
+
+assertStrictReadsUnder :: FilePath -> IO ()
+assertStrictReadsUnder packageRoot = do
+    sources <- readTestSources root [packageRoot </> "test", root </> "demo" </> "test"]
+    assertBool descriptorRationale (not (null sources))
+    forM_ sources (assertStrictRead root)
+  where
+    root = takeDirectory (takeDirectory packageRoot)
+
+readTestSources :: FilePath -> [FilePath] -> IO [(FilePath, String)]
+readTestSources root directories = concat <$> traverse (Source.readHaskellSources . (root </>)) directories
+
+assertStrictRead :: FilePath -> (FilePath, String) -> IO ()
+assertStrictRead root (path, source) =
+    assertEqual (descriptorRationale <> ": " <> Source.repoRelativePath root path) 0 (lazyReadSites source)
+
+checkStrictReadForms :: IO ()
+checkStrictReadForms = do
+    assertEqual descriptorRationale 1 (lazyReadSites "main = readFile path >>= putStr")
+    assertEqual descriptorRationale 1 (lazyReadSites "main = traverse readFile paths")
+    assertEqual descriptorRationale 0 (lazyReadSites "main = readFile' path >>= putStr")
+    assertEqual descriptorRationale 0 (lazyReadSites "main = ByteString.readFile path")
+    assertEqual descriptorRationale 0 (lazyReadSites "main = TextIO.readFile path")
+    assertEqual descriptorRationale 0 (lazyReadSites "-- readFile path\nmain = pure ()")
+    assertEqual descriptorRationale 0 (lazyReadSites "note = \"readFile path\"")
+
+-- | Applications of the Prelude's lazy @readFile@: the name used without a module qualifier.
+lazyReadSites :: String -> Int
+lazyReadSites source = length [() | (previous, "readFile") <- zip ("" : tokens) tokens, previous /= "."]
+  where
+    tokens = Source.haskellTokens source
 
 checkFrozenDigestReads :: IO ()
 checkFrozenDigestReads =
@@ -236,7 +273,7 @@ checkWarningSuppressions = forCorePackage $ \packageRoot description -> do
     forM_ (nub (concat inventories)) checkSource
   where
     checkSource path = do
-        source <- readFile path
+        source <- readFile' path
         assertBool (warningRationale <> ": " <> path) (not (hasOptionsPragma source))
 
 checkWarningPragmaForms :: IO ()
@@ -300,7 +337,7 @@ checkCppCaseRegistration = forCorePackage $ \packageRoot description -> do
     forM_ (filter (not . isCompileFailInput) paths) (checkSource packageRoot)
   where
     checkSource packageRoot path = do
-        source <- readFile path
+        source <- readFile' path
         let relative = Source.repoRelativePath packageRoot path
             reason = " removes a case under a CPP conditional; keep it and assert what the subject answers"
             message = concat [skippedRationale, ": ", relative, reason]
@@ -324,7 +361,7 @@ checkSourceWalkerOwner = forCorePackage $ \packageRoot description -> do
   where
     shouldCheck path = not (isCompileFailInput path || "SourceGuard.hs" `isSuffixOf` path)
     checkSource packageRoot path = do
-        source <- readFile path
+        source <- readFile' path
         let relative = Source.repoRelativePath packageRoot path
             reason = " walks a source tree; read sources through SourceGuard"
         assertBool (concat [skippedRationale, ": ", relative, reason]) (not (walksSourceTree source))
@@ -344,7 +381,7 @@ checkRationaleHeadings = Source.withPackageSourceIn [] checkPackage
   where
     checkPackage packageRoot _ = do
         let root = takeDirectory (takeDirectory packageRoot)
-        rationale <- readFile (root </> "DEVELOPMENT_PLAN" </> "rationale.md")
+        rationale <- readFile' (root </> "DEVELOPMENT_PLAN" </> "rationale.md")
         forM_ rationaleHeadings (checkHeading (lines rationale))
     checkHeading source heading =
         assertBool (heading <> ": missing rationale heading") (("### " <> heading) `elem` source)
@@ -388,15 +425,16 @@ walksSourceTree source = "listDirectory" `elem` tokens && any filtersOnHs positi
         suffixBefore = "isSuffixOf" `elem` preceding
         preceding = take 3 (drop (max 0 (index - 3)) (take index tokens))
 
-sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale :: String
+sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale, descriptorRationale :: String
 sourceRationale = "A source-byte guard reads bytes, because a locale-decoded read freezes the wrong thing"
 fixtureRationale = "A host fixture is absolute on its own host, because a POSIX literal asserts a platform"
 skippedRationale = "A skipped case is worse than a failing one, because the total does not change"
 fakeRationale = "A fake is a symptom of an effect that swallowed a decision"
 warningRationale = "The warning policy belongs to the package, not to the caller"
+descriptorRationale = "A test reads a file in full before it returns, because a lazy read holds its descriptor"
 
 rationaleHeadings :: [String]
-rationaleHeadings = [sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale]
+rationaleHeadings = [sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale, descriptorRationale]
 
 requiredWarningFlags :: [String]
 requiredWarningFlags = ["-Werror", "-Wpartial-fields"]
@@ -405,7 +443,7 @@ crashPointNames :: [String]
 crashPointNames = ["checkFailpoint", "installedFailpoints", "withTransactionFailpoint", "TransactionFailpoint", "TransactionInterrupted"]
 
 readTestSource :: FilePath -> IO String
-readTestSource name = Source.withPackageSourceIn ["test"] $ \_ directory -> readFile (directory </> name)
+readTestSource name = Source.withPackageSourceIn ["test"] $ \_ directory -> readFile' (directory </> name)
 
 -- | Run a check over the core package's root and Cabal description; the worked consumer validates its own package.
 forCorePackage :: (FilePath -> String -> IO ()) -> IO ()

@@ -395,10 +395,10 @@ child environment, an absolute working directory, and an absolute output sink. T
 rest. The daemon's standard input is the host's null device, so it is open and already at EOF; both of its
 output streams are appended to
 `.build/accelerator-daemon/hostbootstrap-demo.accelerator.output`, which is a lifecycle witness like the
-pid, ready, and shutdown files and is removed with them. When readiness does not arrive, the launcher
-reads that sink and quotes it under the failure
-([§ CC](../../DEVELOPMENT_PLAN/development_plan_standards.md#cc-readiness-gated-lifecycle-steps-and-legible-failure)),
-so the daemon names its own cause instead of collapsing to "the process is gone".
+pid, ready, and shutdown files and is removed with them. A launch or readiness failure retains its
+original diagnostic, any available child output read before cleanup, and any cleanup failure.
+Cancellation propagates after the cleanup attempt. [§ CC](../../DEVELOPMENT_PLAN/development_plan_standards.md#cc-readiness-gated-lifecycle-steps-and-legible-failure)
+defines the readiness evidence.
 
 Two placements sit outside this boundary. The in-cluster placements inherit the kubelet's streams, and the
 Windows host placement takes its separate hidden `Start-Process` path, whose short-lived PowerShell parent

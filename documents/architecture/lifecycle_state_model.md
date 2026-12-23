@@ -620,7 +620,7 @@ Its settled-destroy closure carries the source epoch and bound-lease record vers
 or version refuses before mutation. Restarted snapshot admission also compares the bound lease's project,
 store, mode and epoch with the root and retained plan.
 
-Abandoned Harness recovery checks the root snapshot's complete resource membership against the records
+Abandoned Harness recovery checks the journaled acquisitions in the root snapshot against the records
 owned by its root and physical child plans. The archived catalog supplies each child address. Rehydration
 retains that address and the exact predecessor, so subsequent release publication settles the same row.
 Only the currently allocated broker can finish a pending release, and an incomplete or conflicting resource
@@ -715,6 +715,11 @@ it cannot create a second plan beside the recorded one. The intent row moves thr
   rearms the bound lease that Down's terminal row recorded; it plays no part in
   Destroy retry. Its run-lease admission compare-and-deletes a version-3 or version-6 terminal row whose broker
   generation is strictly older than the new one, and refuses any other row as a reverse root in progress.
+- **Down after a refused renewal.** Rearming after a terminal Down retains its plan and protected resource
+  image under the new Up generation. A later Down can settle from that receipt when the plan and image
+  still agree and the renewed Up's journal shows a root refusal with no child operations. A release from
+  the failed-Up unwind requires its exact root outcome and must belong to a refused operation. Down then
+  publishes its own terminal receipt and permits the usual Destroy continuation.
 - **Fresh reverse admission.** A new reverse intent is published only when the intent row is absent. A
   retained row goes through the existing intent transition, not a second terminal-deletion path.
   [Durable state](durable_state.md#the-reverse-root-terminal-row) holds the complete table.
@@ -1211,15 +1216,17 @@ phase from its verified advance, and a release records the last owned phase with
 Within the invocation, the release replaces the owned carrier entry. The writer retains the exact
 predecessor and release bytes for publication. Dependent nodes can open managed handles and
 ownership receipts only from owned carrier entries.
-For recovery, the bound snapshot determines the complete resource membership. The protected
-fold verifies every canonical member against that snapshot and its store key. It hashes the
-domain, plan digest, and member bytes ordered by frame and resource. An empty set still binds to
-one plan. A stored digest-only snapshot cannot supply membership.
+For recovery, the bound snapshot determines the admissible resource membership. An abandoned
+Harness recovery can omit a member when the verified plan journal has no operation for its
+owning node or records only a terminal step refusal for that node. The protected fold verifies every
+retained member against the snapshot and its store key. It hashes the domain, plan digest, and member
+bytes ordered by frame and resource. An empty
+set still binds to one plan. A stored digest-only snapshot cannot supply membership.
 Steps with reverse work and no independent resource record can declare that distinction in the plan.
 Snapshot version 12 binds the declaration to the step and retains its reverse adapter and projected
-members. Plans using the default membership rule emit version 11. Versions 10 and 11 require an own
-member for every reverse-managed step. The verifier checks both the presence of every declared member
-and the absence of unexpected records under every supported version.
+members. Plans using the default membership rule emit version 11. Versions 10 and 11 declare an own
+member for every reverse-managed step. Under every supported version the verifier requires declared
+members according to the recovery scope and rejects unexpected records.
 The installed revision continues in its retained encoding when its authored steps reproduce the
 exact recorded digest and bytes. After teardown, the unbound Production profile reads any retained
 digest before constructing the plan, and binding checks the immutable snapshot again. An empty

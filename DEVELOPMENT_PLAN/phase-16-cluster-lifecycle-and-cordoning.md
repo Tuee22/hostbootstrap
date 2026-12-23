@@ -14,6 +14,7 @@ qualify the foreign cluster identity release assertion on the isolated prefix, c
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
 **Evidence covers**: `quality/scopes/16.yaml` `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
+**Gate evidence**: 2026-12-20 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0 and Kubernetes 1.36.1 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from guest `core/` with open-file soft limit 1,048,576 (the shared Phase 15 run, 6,335 of 6,335 core cases in 6,043.94 s), `cabal test --offline cluster-ownership-controls --test-show-details=direct` from desktop `quality/cluster-ownership/` (1 of 1 in 18.20 s), and the bare core `hostbootstrap test run cluster-live` with its installed identity in the CPU guest (`run-3769a4ba98f6`, 1 of 1 in 56 s, observed exact release and empty Docker inventory) ; pass ; covers 9ebf3a6fe7152b0077b0a4b6ec85299809f3f1af1a80a3474c3808f8d62d20ce
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
 > keep the durable host root outside everything the lifecycle may delete.
@@ -11952,9 +11953,9 @@ passed 3 of 3, and the optional provider fixture reported its live lane was unre
 
 None.
 
-### Sprint 16.126: Refresh wall evidence after prepared provider adoption [Active]
+### Sprint 16.126: Refresh wall evidence after prepared provider adoption [Done]
 
-**Status**: Active
+**Status**: Done
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/wsl2.md`
 
@@ -11971,9 +11972,46 @@ A current complete gate receipt after the provider preparation changes.
 
 Re-run the full core suite, cluster mutation control, and the bare `cluster-live` selector on linux-cpu.
 
+Phase 15's final unfiltered core invocation supplied this gate's common core leg on the same candidate.
+It passed 6,335 of 6,335 core cases in 6,043.94 seconds and exited 0 at 01:06:26 UTC on 2026-12-20.
+The desktop and guest measured Phase 16 covers digest
+`9ebf3a6fe7152b0077b0a4b6ec85299809f3f1af1a80a3474c3808f8d62d20ce`.
+
+The isolated cluster-ownership control passed 1 of 1 in 18.20 seconds and detected the compiled
+foreign-cluster-identity release mutation. The guest's bare binary at SHA-256
+`1108b6d3089a803b4a6d3d348b0a91a83633db266cd952e06bf96bf762e968d8` installed a fresh identity and ran
+`hostbootstrap test init` and `hostbootstrap test run cluster-live`. Run `run-3769a4ba98f6` passed 1 of 1
+from 01:07:52 to 01:08:48 UTC with real Kubernetes 1.36.1, two wrong-generation refusals, read-only status
+before and after exact release, and an empty Docker inventory before and after.
+
 #### Remaining Work
 
-Run the declared gate on the adopted provider interface and record the covered digest.
+None.
+
+### Sprint 16.127: Re-run the declared gate after the NVIDIA acceptance fixes [Active]
+
+**Status**: Active
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/wsl2.md`
+
+#### Objective
+
+The NVIDIA acceptance phase's first live runs on this tree found two defects, and the fixes edit paths this phase's `**Evidence covers**` names: the demo's assertions read a durable file with a local `cat` that the interpreter refuses in the outer host's own frame, and the core's retained-cluster release resolved every cluster as the kind driver, so a Linux GPU cluster was looked up where its records do not live. An edit to a covered path expires this phase's recorded gate evidence under § C, and the digest over its `**Evidence covers**` paths no longer matches. Re-run the phase's declared gate unchanged on the one machine that closes it, then record the covers digest it measures.
+
+#### Deliverables
+
+- The declared `**Gate**` of this phase, run unchanged, with every command passing on one machine.
+- A `**Gate evidence**` row naming that machine and the digest `hostbootstrap-quality digest` measures for this
+  phase.
+
+#### Validation
+
+Run the declared gate unchanged and record the actual results and the measured digest. This sprint has no current-tree run.
+
+#### Remaining Work
+
+- Re-run the declared gate on its machine and record the dated evidence and covers digest before marking the sprint `Done`.
 
 ## Recorded runs
 
@@ -11989,7 +12027,7 @@ evidence for the current scope.
 
 ## Remaining Work
 
-- Sprint 16.126 owes the phase gate after the covered prepared provider interface changes.
+- Sprint 16.127: re-run the declared gate after the NVIDIA acceptance fixes and record its dated evidence and covers digest.
 
 ## Documentation Requirements
 

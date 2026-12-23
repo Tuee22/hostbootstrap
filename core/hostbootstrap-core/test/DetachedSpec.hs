@@ -60,7 +60,7 @@ import System.Directory (
 import System.Environment (getArgs, getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
-import System.IO (Handle, hFlush, hPutStrLn, stderr, stdin, stdout)
+import System.IO (Handle, hFlush, hPutStrLn, readFile', stderr, stdin, stdout)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import System.Process (proc, readCreateProcessWithExitCode)
@@ -225,7 +225,7 @@ launchedChildDoesTheLawfulThing =
                     assertBool
                         "the child received different arguments"
                         (("detached-probe: arguments=" <> show [childProbeFlag, "stdio"]) `isInfixOf` retained)
-                    onDisk <- readFile sinkPath
+                    onDisk <- readFile' sinkPath
                     assertBool
                         "the retained output disagrees with the sink on disk"
                         (stdoutMarker `isInfixOf` onDisk && stderrMarker `isInfixOf` onDisk)
@@ -466,7 +466,7 @@ noStreamOffenders root = do
         pure paths
     offenders <-
         filterM
-            (fmap (isInfixOf "NoStream") . readFile)
+            (fmap (isInfixOf "NoStream") . readFile')
             (filter (not . admitted) sources)
     pure (sort (map (SourceGuard.repoRelativePath root) offenders))
   where

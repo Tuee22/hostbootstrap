@@ -66,6 +66,7 @@ import HostBootstrap.Lift (LiftLeaf (RawCmd))
 import qualified SourceGuard
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import qualified System.FilePath.Windows as Windows
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -485,7 +486,7 @@ targetCases =
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
             path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Ensure.GuestBootstrap"
-            source <- readFile path
+            source <- readFile' path
             SourceGuard.recordFieldNames "GuestBootstrapTarget" source
                 @?= Right
                     [ "targetSourceRoot"

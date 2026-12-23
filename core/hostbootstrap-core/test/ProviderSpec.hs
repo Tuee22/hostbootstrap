@@ -548,7 +548,7 @@ probeCases =
     , testCase "provider planning keeps aliases in the prepared route" $ do
         cwd <- getCurrentDirectory
         root <- findRepoRoot cwd >>= maybe (assertFailure "could not locate the provider source root") pure
-        source <- readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "Substrate" </> "Provider.hs")
+        source <- readFile' (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "Substrate" </> "Provider.hs")
         forM_
             [ "AliasNodeKind"
             , "AliasState"
@@ -844,7 +844,7 @@ providerLiveBoundaryCases =
         sources <-
             traverse
                 ( \name -> do
-                    source <- readFile (liveRoot </> name)
+                    source <- readFile' (liveRoot </> name)
                     pure (name, source)
                 )
                 liveFiles

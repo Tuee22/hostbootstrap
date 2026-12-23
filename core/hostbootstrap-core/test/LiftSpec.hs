@@ -35,7 +35,7 @@ import System.Directory (doesPathExist, getCurrentDirectory)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (isAbsolute, (</>))
-import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, hSetNewlineMode, stderr, universalNewlineMode)
+import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, hSetNewlineMode, readFile', stderr, universalNewlineMode)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -735,7 +735,7 @@ dependencyCases =
         assertBool ("Lift carries no placement-rendering literal: " ++ literal) (show literal `notElem` tokens),
     testCase "generic Lift has the exact lower import set and no realization dependency" $ do
       root <- repositoryRoot
-      source <- readFile (root </> "core/hostbootstrap-core/src/HostBootstrap/Lift.hs")
+      source <- readFile' (root </> "core/hostbootstrap-core/src/HostBootstrap/Lift.hs")
       let imports = hostBootstrapImports source
           allowed =
             [ "HostBootstrap.Config.Vocab",

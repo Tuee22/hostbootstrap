@@ -73,27 +73,27 @@ import qualified HostBootstrap.Ownership.Shipped as Shipped
 import HostBootstrap.Ownership.Tape (
     RecordSubject (RecordSubject),
     RecordTape,
+    forgetRawRecordAtVersion,
     forgetRecord,
+    publishAbsentRawRecord,
     publishBoundRecord,
     publishFreshRecord,
+    readRawRecordUnder,
     readRecordUnder,
     readStoredRecordUnder,
     recordTape,
+    replaceRawRecordAtVersion,
     storedOriginRecord,
  )
 import HostBootstrap.Protected (
-    Expectation (ExpectAbsent, ExpectVersion),
     ProtectedError,
     ProtectedSession,
     RecordKey,
-    compareAndDeleteProtectedRecord,
-    compareAndSwapProtectedRecord,
     mkRecordKey,
     openExistingProtectedStore,
     openProtectedStore,
     protectedRecordBytes,
     protectedRecordVersion,
-    readProtectedRecord,
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile.ProviderStart.Internal (ProviderStartProjectionAuthority (ProviderStartProjectionAuthority))
@@ -385,7 +385,8 @@ applyOwnedWslWall ::
 applyOwnedWslWall lease cfg session key owned acquire = do
     (before, _) <- standing lease cfg session key owned
     reloadKey <- wslReloadRecordKey owned
-    recorded <- store (readProtectedRecord session reloadKey)
+    let tape = guestTape session
+    recorded <- ExceptT (readRawRecordUnder tape reloadKey)
     previous <- case recorded of
         Nothing -> pure 0
         Just row
@@ -403,8 +404,9 @@ applyOwnedWslWall lease cfg session key owned acquire = do
     unless (after == before) (bad "the native WSL provider changed during wall acquisition")
     when (previous < wallEpoch) $ do
         let bytes = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64LE wallEpoch))
-            expected = maybe ExpectAbsent (ExpectVersion . protectedRecordVersion) recorded
-        void (store (compareAndSwapProtectedRecord session reloadKey expected bytes))
+        ExceptT $ case recorded of
+            Nothing -> publishAbsentRawRecord tape reloadKey bytes
+            Just row -> replaceRawRecordAtVersion tape reloadKey (protectedRecordVersion row) bytes
 
 wslReloadRecordKey :: OwnedGuestVm -> GuestAction RecordKey
 wslReloadRecordKey owned = store (pure (mkRecordKey ("wsl-wall-reload-v1." <> ownerClaimText (ownedGuestVmClaim owned))))
@@ -501,13 +503,14 @@ clearWslInstallationRecords :: ProtectedSession session -> OwnedGuestVm -> Guest
 clearWslInstallationRecords session owned = do
     diskKey <- store (pure (mkRecordKey "wsl-installed-storage"))
     reloadKey <- wslReloadRecordKey owned
-    disk <- store (readProtectedRecord session diskKey)
+    let tape = guestTape session
+    disk <- ExceptT (readRawRecordUnder tape diskKey)
     forM_ disk $ \row -> do
         void (either (throwE . ProviderOwnershipClause) pure (classifyWslDiskCap (ownedGuestVmClaim owned) (protectedRecordBytes row)))
-        void (store (compareAndDeleteProtectedRecord session diskKey (ExpectVersion (protectedRecordVersion row))))
-    reloaded <- store (readProtectedRecord session reloadKey)
+        ExceptT (forgetRawRecordAtVersion tape diskKey (protectedRecordVersion row))
+    reloaded <- ExceptT (readRawRecordUnder tape reloadKey)
     forM_ reloaded $ \row ->
-        void (store (compareAndDeleteProtectedRecord session reloadKey (ExpectVersion (protectedRecordVersion row))))
+        ExceptT (forgetRawRecordAtVersion tape reloadKey (protectedRecordVersion row))
 
 requireWslReverse :: OwnedGuestVm -> GuestAction ()
 requireWslReverse owned =

@@ -63,7 +63,7 @@ import SourceGuard (
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, getTemporaryDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath (isAbsolute, takeDirectory, takeFileName, (</>))
-import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, hSetNewlineMode, stderr, stdout, universalNewlineMode)
+import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, hSetNewlineMode, readFile', stderr, stdout, universalNewlineMode)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 #ifndef mingw32_HOST_OS
 import System.Posix.User (getEffectiveUserID, getUserEntryForID, userName)
@@ -860,7 +860,7 @@ incusProbeCases =
         withPackageSourceIn [] $ \packageRoot _ -> do
             description <- readPackageDescription
             path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Incus"
-            source <- readFile path
+            source <- readFile' path
             definitions <- either assertFailure pure (haskellDefinitionNames source)
             assertBool "the shell capability probe is still defined" $
                 "linuxVmCapabilityProbeScript" `notElem` definitions
@@ -1158,7 +1158,7 @@ readIncusSource =
     withPackageSourceIn [] $ \packageRoot _ -> do
         description <- readPackageDescription
         path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Incus"
-        readFile path
+        readFile' path
 
 incusFixturePath :: FilePath
 incusFixturePath = hostFixturePath "/configured/bin/incus"
@@ -1369,7 +1369,7 @@ readCudaSource =
     withPackageSourceIn [] $ \packageRoot _ -> do
         description <- readPackageDescription
         path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Cuda"
-        readFile path
+        readFile' path
 
 data RepositoryDownload
     = Downloaded ByteString.ByteString
@@ -1702,7 +1702,7 @@ readDockerSource =
     withPackageSourceIn [] $ \packageRoot _ -> do
         description <- readPackageDescription
         path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Docker"
-        readFile path
+        readFile' path
 
 wslStatusCases :: [TestTree]
 wslStatusCases =
@@ -1785,7 +1785,7 @@ wslStatusCases =
                 withPackageSourceIn [] $ \packageRoot _ -> do
                     description <- readPackageDescription
                     path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Wsl2"
-                    source <- readFile path
+                    source <- readFile' path
                     body <- either assertFailure pure (haskellDefinitionTokens "wsl2Ready" source)
                     body
                         @?= haskellTokens
@@ -1898,7 +1898,7 @@ wslActionCases =
                 withPackageSourceIn [] $ \packageRoot _ -> do
                     description <- readPackageDescription
                     path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Wsl2"
-                    source <- readFile path
+                    source <- readFile' path
                     body <- either assertFailure pure (haskellDefinitionTokens "reconcileWsl2" source)
                     assertBool "the selected action is not passed to the production interpreter" $
                         haskellTokens "runAction cfg action where" `isInfixOf` body
@@ -1966,7 +1966,7 @@ wslPrerequisiteCases =
     , testCase "Ensure.Wsl2 does not import the later provider realization" $ do
         cwd <- getCurrentDirectory
         root <- findRepoRoot cwd >>= maybe (fail ("could not locate repository root from " ++ cwd)) pure
-        source <- readFile (root </> "core/hostbootstrap-core/src/HostBootstrap/Ensure/Wsl2.hs")
+        source <- readFile' (root </> "core/hostbootstrap-core/src/HostBootstrap/Ensure/Wsl2.hs")
         assertBool
             "Ensure.Wsl2 imported HostBootstrap.Wsl2"
             (not (importsModule "HostBootstrap.Wsl2" source))
@@ -1975,7 +1975,7 @@ wslPrerequisiteCases =
         withPackageSourceIn [] $ \packageRoot _ -> do
             description <- readPackageDescription
             path <- libraryModulePath packageRoot description "HostBootstrap.Ensure.Wsl2"
-            source <- readFile path
+            source <- readFile' path
             definitions <- either assertFailure pure (haskellDefinitionNames source)
             mapM_
                 (\name -> assertBool ("PowerShell helper is still defined: " ++ name) (name `notElem` definitions))

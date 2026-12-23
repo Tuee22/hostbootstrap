@@ -23,7 +23,7 @@ import Control.Exception (AsyncException (ThreadKilled), IOException, SomeExcept
 import Control.Monad (forM_)
 import qualified Data.ByteString as ByteString
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, isSuffixOf, sort, tails)
+import Data.List (isInfixOf, isSuffixOf, nub, sort, tails)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -83,7 +83,7 @@ import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileE
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
-import System.IO (IOMode (ReadMode), hFlush, hPutStr, stderr, stdin, stdout, withBinaryFile)
+import System.IO (IOMode (ReadMode), hFlush, hPutStr, readFile', stderr, stdin, stdout, withBinaryFile)
 import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
@@ -248,7 +248,7 @@ tests =
             resolveLaunch (resolvedConfig []) (hostCommand Wsl arguments) @?= Left "wsl not found on this host"
         , testCase "the interpreter contains no WSL interpreter-text route" $ do
             root <- repoRoot
-            source <- readFile (root </> interpreterPath)
+            source <- readFile' (root </> interpreterPath)
             forM_ ["powerShellQuoteArg", "HostBootstrap.Effect.Quote", "powershell"] $ \spelling ->
                 assertBool ("unexpected interpreter dependency: " ++ spelling) (not (spelling `isInfixOf` source))
         , testCase "the effect interpreter has exactly one definition site" $ do
@@ -259,6 +259,36 @@ tests =
                     , SourceGuard.countHaskellTokenSequence ["interpretHostEffects", "::"] source > 0
                     ]
             sites @?= [interpreterPath]
+        , testCase "interpreter text lives only in the guest bootstrap, the named non-invocation list and the ledger-tracked list" $ do
+            sources <- interpreterScanSources
+            interpreterSiteFindings sources @?= []
+        , testCase "the ledger-tracked interpreter entry is paired with its legacy ledger row" $ do
+            root <- repoRoot
+            ledger <- readFile' (root </> "DEVELOPMENT_PLAN" </> "legacy_tracking_for_deletion.md")
+            forM_ ledgerTrackedInterpreterFiles $ \(path, _tokens) ->
+                assertBool
+                    (path ++ " has no ledger row for its hand-built PowerShell script text")
+                    (any (\row -> "Hand-built PowerShell script text" `isInfixOf` row && path `isInfixOf` row) (lines ledger))
+        , testCase "an interpreter invocation under a path on no list is reported with the path and the token" $ do
+            let findings =
+                    interpreterSiteFindings
+                        (interpreterBaseline ++ [("core/hostbootstrap-core/src/HostBootstrap/Rogue.hs", "run = [\"bash\", \"-lc\", \"true\"]")])
+            length findings @?= 2
+            assertBool (unlines findings) (all ("core/hostbootstrap-core/src/HostBootstrap/Rogue.hs" `isInfixOf`) findings)
+            assertBool (unlines findings) (any ("\"bash\"" `isInfixOf`) findings && any ("\"-lc\"" `isInfixOf`) findings)
+            assertBool (unlines findings) (all ("§ KK" `isInfixOf`) findings)
+        , testCase "a ledger-tracked entry whose tokens are gone is reported as leaving the list with its ledger row" $ do
+            let gone = [(path, if path == ledgerPath then "value = 1" else source) | (path, source) <- interpreterBaseline]
+                findings = interpreterSiteFindings gone
+            length findings @?= 1
+            assertBool (unlines findings) (all (\finding -> ledgerPath `isInfixOf` finding && "leaves the list with its ledger row" `isInfixOf` finding) findings)
+        , testCase "a ledger-tracked file carrying a token its entry does not name is reported with that token" $ do
+            let widened = [(path, if path == ledgerPath then "run = [\"bash\", \"-Command\"]" else source) | (path, source) <- interpreterBaseline]
+                findings = interpreterSiteFindings widened
+            length findings @?= 1
+            assertBool (unlines findings) (all (\finding -> ledgerPath `isInfixOf` finding && "\"bash\"" `isInfixOf` finding && "does not name" `isInfixOf` finding) findings)
+        , testCase "a comment or a longer literal is not an interpreter site" $
+            interpreterSiteFindings (interpreterBaseline ++ [("demo/src/Quiet.hs", "-- run [\"bash\"]\nnote = \"bash -lc\"")]) @?= []
         , testCase "the described-command interpreter has exactly one definition site" $ do
             sources <- commandComposingSources
             let sites =
@@ -447,7 +477,7 @@ trackedScriptFiles root = do
 -- | Directory-only exclusions, retaining repository-relative anchored paths.
 ignoredDirectoryPatterns :: FilePath -> IO [String]
 ignoredDirectoryPatterns root = do
-    patterns <- lines <$> readFile (root </> ".gitignore")
+    patterns <- lines <$> readFile' (root </> ".gitignore")
     pure (".git" : [init pattern | pattern <- map trim patterns, isDirectoryPattern pattern])
   where
     isDirectoryPattern pattern = case pattern of
@@ -489,6 +519,114 @@ a shape a reader must recognise.
 -}
 retiredQuoterSpellings :: [String]
 retiredQuoterSpellings = ["quoteShell", "psQuote", "shellQuote", "powerShellQuote"]
+
+-- | The literal spellings that make a string an interpreter invocation (§ KK).
+interpreterSpellings :: [String]
+interpreterSpellings =
+    [ "sh"
+    , "bash"
+    , "/bin/sh"
+    , "/bin/bash"
+    , "sg"
+    , "python"
+    , "python3"
+    , "pwsh"
+    , "powershell"
+    , "powershell.exe"
+    , "cmd"
+    , "cmd.exe"
+    , "-lc"
+    , "-ec"
+    , "-Command"
+    , "-EncodedCommand"
+    ]
+
+-- | The one residue § KK names: the guest bootstrap, where a fresh guest has no tool to run.
+sanctionedInterpreterFiles :: [FilePath]
+sanctionedInterpreterFiles = [guestBootstrapPath]
+
+guestBootstrapPath :: FilePath
+guestBootstrapPath = "core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs"
+
+hostToolPath :: FilePath
+hostToolPath = "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs"
+
+-- | Files whose token is not an interpreter invocation, each with its reason.
+nonInvocationInterpreterFiles :: [(FilePath, String)]
+nonInvocationInterpreterFiles =
+    [ (hostToolPath, "its powershell.exe is the name the tool enumeration discovers, never a command it runs")
+    ]
+
+{- | Shapes the legacy ledger tracks for deletion by an acceptance phase, with the tokens each names.
+
+The demo's Windows PowerShell launch, stop and identity-probe text can only be
+replaced on a Windows machine, so Sprints 28.12 and 28.13 delete this entry with
+its ledger row.
+-}
+ledgerTrackedInterpreterFiles :: [(FilePath, [String])]
+ledgerTrackedInterpreterFiles = [(ledgerPath, ["-Command"])]
+
+ledgerPath :: FilePath
+ledgerPath = "demo/src/HostBootstrapDemo/Commands.hs"
+
+-- | A tree that satisfies the three lists exactly, for the fixture cases.
+interpreterBaseline :: [(FilePath, String)]
+interpreterBaseline =
+    [ (path, "value = \"" ++ token ++ "\"")
+    | (path, token) <- [(guestBootstrapPath, "bash"), (hostToolPath, "powershell.exe"), (ledgerPath, "-Command")]
+    ]
+
+-- | Every Haskell source that may compose a host command, including the executables' own.
+interpreterScanSources :: IO [(FilePath, String)]
+interpreterScanSources = do
+    root <- repoRoot
+    sources <-
+        fmap concat . traverse (SourceGuard.readHaskellSources . (root </>)) $
+            [ "core" </> "hostbootstrap-core" </> "src"
+            , "core" </> "hostbootstrap-core" </> "internal"
+            , "core" </> "hostbootstrap-core" </> "app"
+            , "demo" </> "src"
+            , "demo" </> "app"
+            ]
+    pure [(SourceGuard.repoRelativePath root path, source) | (path, source) <- sources]
+
+{- | What is wrong with the interpreter sites of these sources, one message each.
+
+The files carrying a token must equal the union of the three lists, so a new
+site fails and a removed site forces its entry out of its list.
+-}
+interpreterSiteFindings :: [(FilePath, String)] -> [String]
+interpreterSiteFindings sources = concatMap unlisted sources ++ concatMap stale listed
+  where
+    observed source = nub (sort (SourceGuard.quotedLiteralTokensIn interpreterSpellings source))
+    named = map (\(path, tokens) -> (path, Just tokens)) ledgerTrackedInterpreterFiles
+    listed =
+        [(path, Nothing) | path <- sanctionedInterpreterFiles]
+            ++ [(path, Nothing) | (path, _reason) <- nonInvocationInterpreterFiles]
+            ++ named
+    unlisted (path, source) =
+        case lookup path listed of
+            Nothing -> [quoted path token ++ " outside the guest bootstrap (§ KK)" | token <- observed source]
+            Just Nothing -> []
+            Just (Just allowed) ->
+                [ quoted path token ++ " that its ledger-tracked entry does not name (§ KK)"
+                | token <- observed source
+                , token `notElem` allowed
+                ]
+    stale (path, expected) =
+        case lookup path sources of
+            Nothing -> [path ++ " is listed but is not a scanned source; the entry leaves the list with its ledger row (§ KK)"]
+            Just source -> case expected of
+                Nothing ->
+                    [ path ++ " is listed but carries no interpreter token; the entry leaves the list with its ledger row (§ KK)"
+                    | null (observed source)
+                    ]
+                Just tokens ->
+                    [ path ++ " no longer carries " ++ show token ++ "; the entry leaves the list with its ledger row (§ KK)"
+                    | token <- tokens
+                    , token `notElem` observed source
+                    ]
+    quoted path token = path ++ " carries interpreter token " ++ show token
 
 {- | Every Haskell source that may compose a host command.
 
@@ -938,7 +1076,7 @@ awaitPidFile path = go (200 :: Int)
 
 assertPidsGone :: FilePath -> IO ()
 assertPidsGone path = do
-    values <- words <$> readFile path
+    values <- words <$> readFile' path
     assertBool "the probe published at least one pid" (not (null values))
     processes <- traverse (maybe (assertFailure "invalid probe pid") pure . readMaybe) values
     forM_ processes (awaitGone (80 :: Int))

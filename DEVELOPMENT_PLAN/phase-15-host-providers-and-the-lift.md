@@ -1,6 +1,6 @@
 # Phase 15 — Host providers and the self-reference lift
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 8 (ensure reconcilers), Phase 12 (step algebra and plan-owned resource
 projections), Phase 13 (authenticated handoff and the frame-child entry), Phase 14 (the four ownership
 clauses and host-local reservations)
@@ -22,6 +22,7 @@ qualify the carried provider frame identity assertion on the isolated prefix.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
 `core/hostbootstrap-core/provider-live`
+**Gate evidence**: 2026-12-20 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from guest `core/` with open-file soft limit 1,048,576 (6,335 of 6,335 core cases in 6,043.94 s, both quality suites and the live provider suite passed) and `cabal test --offline provider-frame-controls --test-show-details=direct` from desktop `quality/provider-frame/` (1 of 1 in 15.15 s) ; pass ; covers 7526f1f363b692ec578559344d3069afadf84bcbea50e969bfc9dd45a075e77b
 
 > **Purpose**: Add one prepared provider boundary over the lower pure target vocabulary and generic
 > self-reference Lift, with Incus and Direct as the baseline realizations.
@@ -7471,9 +7472,9 @@ runtime restore are the Windows acceptance phase's live observation.
 
 None.
 
-### Sprint 15.74: Qualify the prepared and retained provider interfaces [Active]
+### Sprint 15.74: Qualify the prepared and retained provider interfaces [Done]
 
-**Status**: Active
+**Status**: Done
 **Substrates**: linux-cpu
 **Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
 
@@ -7504,14 +7505,36 @@ the desktop and guest matched all 1,592 authored inputs at SHA-256
 the guest started the declared unfiltered core gate with the live Incus confirmation selected and the
 invoking shell's soft open-file limit at 1,048,576.
 
+The live Incus provider test, the 1-case quality prefix suite and the 3-case source inventory suite passed.
+The guest's Incus inventory confirmed removal of the test fixture. The core suite finished at 23:06:38 UTC
+with 6,333 of 6,335 cases passing in 6,102.55 seconds. `ProviderSpec` required the new WSL metadata writes to
+go through the provider's record tape. `ProviderBackendSpec` found six runtime refusals using the backend
+constructor helper. The tape now owns the versioned metadata changes, and WSL runtime refusals carry the
+operation that refused to run.
+
+On the repaired candidate, the two failed cases passed in 0.34 seconds via `cabal test --offline
+hostbootstrap-core-test` with exact case selection. The changed retained WSL gate refusal and sealed export
+inventory cases passed in 1.28 seconds through the same harness. The formatter, linter, documentation gate,
+and all 21 completed deferred phase digests passed their checks. On the repaired Phase 15 covers digest
+`7526f1f363b692ec578559344d3069afadf84bcbea50e969bfc9dd45a075e77b`, the declared isolated frame control
+passed in 15.15 seconds and the compiled mutation produced the intended foreign-frame assertion failure.
+
+The desktop and dedicated CPU guest matched all 1,592 authored inputs for the confirmation at SHA-256
+`8683f6af48cfba05d706b1a5fecbd48e162b4ec4dc1ce588c3a5c2c5e84a2a0b`. The guest started the unfiltered
+confirmation with the live Incus route selected at 23:20:15 UTC on 2026-12-19. The invoking shell's soft
+open-file limit was 1,048,576. The quality prefix and source inventory suites passed in 54.69 and 0.02 seconds
+respectively. The live provider component passed the Incus lifecycle, share, alias, restart and delete, and
+observed the mutation-free Direct refusal. The Incus inventory confirmed that its live test VM was removed.
+The unfiltered core suite passed all 6,335 cases in 6,043.94 seconds, and Cabal exited successfully at
+01:06:26 UTC on 2026-12-20. The candidate's Phase 15 covers digest matched after the run.
+
 #### Remaining Work
 
-Collect the unfiltered suite and the real Incus and Direct fixture results on the matching guest candidate.
+None.
 
 ## Recorded runs
 
-These dated rows cover the commands and inputs recorded at the time. The current gate additionally
-requires the open qualifications above.
+These dated rows cover the commands and inputs recorded at the time.
 
 **Gate evidence**: 2026-12-18 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6324 of 6324 cases in 5,726.65 s, and the live provider suite passed) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers 8aa90328f75f2152f76410e06843ab6b8d61d9db8802eca742c7d2ad1421c755
 **Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s, and `provider-live: PASS`) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b
@@ -7519,7 +7542,7 @@ requires the open qualifications above.
 
 ## Remaining Work
 
-- Sprint 15.74 owes the complete provider gate on the covered source.
+None.
 
 ## Documentation Requirements
 

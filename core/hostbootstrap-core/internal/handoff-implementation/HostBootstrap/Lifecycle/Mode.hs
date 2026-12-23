@@ -519,6 +519,7 @@ import HostBootstrap.Lifecycle.ResourceRecord (
     rehydratedHandleOperationKernel,
     resourceRecordKeyKernel,
     resourceRecordPrefixKernel,
+    verifyAbandonedHarnessRecordSetKernel,
     verifyExactResourceRecordBundleKernel,
     verifyRecoveredResourceReleaseKernel,
     verifyRecoveredResourceSetOriginKernel,
@@ -593,6 +594,7 @@ import HostBootstrap.Lifecycle.Session (
     readAbandonedRootedReleaseCoordinatesKernel,
     readCommittedResourceDispositions,
     readManifestOperationPhase,
+    readPotentialResourceAcquisitions,
     readProjectJournalState,
     readRootOperationOutcome,
     reconcileAbandonedRootedReleaseKernel,
@@ -1045,7 +1047,19 @@ verifySnapshotResourceRecordSetAtPlans ::
     Map.Map Text Text ->
     (VerifiedResourceRecordSet scope planId -> result) ->
     IO (Either ModeError result)
-verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans consume = do
+verifySnapshotResourceRecordSetAtPlans = verifySnapshotResources CompleteSnapshotResources
+
+data SnapshotResourceExtent = CompleteSnapshotResources | RecoveredHarnessPrefix
+
+verifySnapshotResources ::
+    SnapshotResourceExtent ->
+    ProtectedSession session ->
+    CanonicalPlanSnapshot ->
+    BoundPlanSnapshot scope specDigest planDigest planId ->
+    Map.Map Text Text ->
+    (VerifiedResourceRecordSet scope planId -> result) ->
+    IO (Either ModeError result)
+verifySnapshotResources extent session canonical bound childPlans consume = do
     listed <- listProtectedRecords session
     case listed of
         Left failure -> pure (Left (ModeStoreFailure failure))
@@ -1056,12 +1070,15 @@ verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans consum
                 Right (verified, publications) -> fmap (consume verified <$) (publishAll publications)
   where
     verifyAll checked = do
-        let (observed, publications) = unzip (concatMap fst checked)
-            committed = Map.unions (map snd checked)
+        let (observations, dispositions, histories) = unzip3 checked
+            (observed, publications) = unzip (concat observations)
+            committed = Map.unions dispositions
             storeIdentity = protectedStoreIdentityText (sessionStoreIdentity session)
         verified <-
             either (Left . ModeMalformedRecord . ("resource record set: " <>)) Right $
-                verifyResourceRecordSetKernel bound canonical storeIdentity childPlans observed committed
+                case extent of
+                    CompleteSnapshotResources -> verifyResourceRecordSetKernel bound canonical storeIdentity childPlans observed committed
+                    RecoveredHarnessPrefix -> verifyAbandonedHarnessRecordSetKernel bound canonical storeIdentity childPlans observed committed (Map.fromList histories)
         pure (verified, catMaybes publications)
     publishAll [] = pure (Right ())
     publishAll (write : pending) =
@@ -1074,14 +1091,15 @@ verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans consum
             records <- traverse (readOne owner) matching
             case sequence records of
                 Left failure -> pure (Left failure)
-                Right [] -> pure (Right ([], mempty))
                 Right observed -> do
-                    dispositions <- readCommittedResourceDispositions session owner
-                    pure $
-                        either
-                            (Left . ModeSessionFailure)
-                            (\committed -> Right (observed, Map.mapKeysMonotonic (\operation -> (owner, operation)) committed))
-                            dispositions
+                    dispositions <- if null observed then pure (Right mempty) else readCommittedResourceDispositions session owner
+                    operations <- case extent of
+                        CompleteSnapshotResources -> pure (Right [])
+                        RecoveredHarnessPrefix -> readPotentialResourceAcquisitions session owner
+                    pure $ do
+                        committed <- either (Left . ModeSessionFailure) Right dispositions
+                        recorded <- either (Left . ModeSessionFailure) Right operations
+                        pure (observed, Map.mapKeysMonotonic (\operation -> (owner, operation)) committed, (owner, recorded))
     readOne owner key = do
         observed <- readProtectedRecord session key
         case observed of
@@ -4074,45 +4092,56 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
                                             $ \root ->
                                                 withModeResult
                                                     (recordRootSourceCommitment session projectName storeIdentity plan source sourceSessions)
-                                                    $ \() ->
-                                                        pure
-                                                            ( Right
-                                                                ( withPersistedBoundPlanSnapshotKernel canonical $ \bound binding ->
-                                                                    use
-                                                                        verb
-                                                                        root
-                                                                        (ProjectModeLease WireProduction projectName storeIdentity epoch)
-                                                                        ( BoundRunLease
-                                                                            (ProductionRunIdentity productionRunKey)
-                                                                            location
-                                                                            spec
-                                                                            plan
-                                                                            epoch
-                                                                            (protectedRecordVersion leaseRecord)
-                                                                            ExistingBinding
-                                                                        )
-                                                                        verified
-                                                                        bound
-                                                                        binding
-                                                                        ( RecoveredProductionLifecycleProfile
-                                                                            (ProductionRunIdentity productionRunKey)
-                                                                            projectName
-                                                                            storeIdentity
-                                                                            revision
-                                                                            spec
-                                                                            plan
-                                                                            config
-                                                                            canonicalBytes
-                                                                            epoch
-                                                                            NormalRevision
-                                                                        )
+                                                    $ \() -> withModeResult (retainedDownStillApplies session verified canonical) $ \settledDown -> case settledDown of
+                                                        True -> finishRetainedDown session
+                                                        False ->
+                                                            pure
+                                                                ( Right
+                                                                    ( withPersistedBoundPlanSnapshotKernel canonical $ \bound binding ->
+                                                                        use
+                                                                            verb
+                                                                            root
+                                                                            (ProjectModeLease WireProduction projectName storeIdentity epoch)
+                                                                            ( BoundRunLease
+                                                                                (ProductionRunIdentity productionRunKey)
+                                                                                location
+                                                                                spec
+                                                                                plan
+                                                                                epoch
+                                                                                (protectedRecordVersion leaseRecord)
+                                                                                ExistingBinding
+                                                                            )
+                                                                            verified
+                                                                            bound
+                                                                            binding
+                                                                            ( RecoveredProductionLifecycleProfile
+                                                                                (ProductionRunIdentity productionRunKey)
+                                                                                projectName
+                                                                                storeIdentity
+                                                                                revision
+                                                                                spec
+                                                                                plan
+                                                                                config
+                                                                                canonicalBytes
+                                                                                epoch
+                                                                                NormalRevision
+                                                                            )
+                                                                    )
                                                                 )
-                                                            )
                         (Left failure, _, _) -> pure (Left failure)
                         (_, Left failure, _) -> pure (Left failure)
                         (_, _, Left failure) -> pure (Left failure)
                   where
                     (projectName, storeIdentity, _, revision, _, _, _, _, _, _, _, _, _, _, _, _, sourceSessions, _, _, _, _) = common
+                    retainedDownStillApplies protected snapshot sourceSnapshot = case verb of
+                        ProjectDown -> verifyRetainedDownForRefusedUp protected project source snapshot sourceSnapshot
+                        _ -> pure (Right False)
+                    finishRetainedDown protected = case verb of
+                        ProjectDown -> do
+                            let terminal = ReverseRootDownTerminal common target nextModeVersion nextModeBytes nextLeaseVersion nextLeaseBytes
+                            written <- compareAndSwapProtectedRecord protected intentKey (ExpectVersion (protectedRecordVersion retainedIntent)) (encodeReverseRootIntent terminal)
+                            pure (either (Left . ModeStoreFailure) (const (Left ModeReverseRootTerminal)) written)
+                        _ -> pure (Left (ModeWrongRecoveryScope "retained Down" (projectVerbName verb)))
 
     validateCommon ::
         forall session answer.
@@ -7462,7 +7491,7 @@ withRehydratedSnapshotResourceSet ::
     (forall recoveredPlanId. RehydratedResourceSet scope recoveredPlanId brokerGeneration -> IO (Either ModeError result)) ->
     IO (Either ModeError result)
 withRehydratedSnapshotResourceSet store snapshot epoch admission =
-    withRehydratedSnapshotResourceSetAtPlans store snapshot epoch admission Map.empty
+    withRehydratedSnapshotResourceSetAtPlans CompleteSnapshotResources store snapshot epoch admission Map.empty
 
 withRehydratedAbandonedHarnessResourceSet ::
     ProtectedStore ->
@@ -7477,6 +7506,7 @@ withRehydratedAbandonedHarnessResourceSet store reopened use =
         Nothing -> pure (Left (ModeWrongRecoveryScope "open Harness resource recovery" "persisted closing"))
         Just admission ->
             withRehydratedSnapshotResourceSetAtPlans
+                RecoveredHarnessPrefix
                 store
                 (abandonedHarnessSnapshot reopened)
                 (abandonedHarnessBroker reopened)
@@ -7485,6 +7515,7 @@ withRehydratedAbandonedHarnessResourceSet store reopened use =
                 use
 
 withRehydratedSnapshotResourceSetAtPlans ::
+    SnapshotResourceExtent ->
     ProtectedStore ->
     VerifiedPlanSnapshot scope specDigest planDigest ->
     BrokerEpoch brokerGeneration ->
@@ -7492,7 +7523,7 @@ withRehydratedSnapshotResourceSetAtPlans ::
     Map.Map Text Text ->
     (forall recoveredPlanId. RehydratedResourceSet scope recoveredPlanId brokerGeneration -> IO (Either ModeError result)) ->
     IO (Either ModeError result)
-withRehydratedSnapshotResourceSetAtPlans store snapshot epoch admission childPlans use
+withRehydratedSnapshotResourceSetAtPlans extent store snapshot epoch admission childPlans use
     | admissionPlanDigest admission /= planSnapshotPlanDigest snapshot =
         pure (Left (ModeSnapshotMismatch (planSnapshotPlanDigest snapshot) (admissionPlanDigest admission)))
     | admissionBrokerGeneration admission /= brokerEpochWord epoch =
@@ -7503,7 +7534,7 @@ withRehydratedSnapshotResourceSetAtPlans store snapshot epoch admission childPla
                 case resourceMembershipSnapshot session snapshot of
                     Left failure -> pure (Left failure)
                     Right canonical -> withPersistedBoundPlanSnapshotKernel canonical $ \bound _ -> do
-                        exact <- verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans $ \set ->
+                        exact <- verifySnapshotResources extent session canonical bound childPlans $ \set ->
                             fmap (either (Left . ModeSessionFailure) Right) (withRehydratedResourceSet session epoch set use)
                         either (pure . Left) id exact
         case prepared of
@@ -11211,6 +11242,113 @@ retainedTerminalDownLease session project lease =
                         )
                 | otherwise -> Right False
 
+-- Preserve the exact Down result the renewed Up supersedes. The renewal
+-- generation keys the receipt, so a later Up cannot inherit this proof.
+archiveProductionDown ::
+    ProtectedSession session -> InstalledProjectIdentity projectId -> Word64 -> ProtectedRecord -> IO (Either ModeError ())
+archiveProductionDown session project renewal prior =
+    case decodeReverseRootIntent ProjectDown (protectedRecordBytes prior) of
+        Just (ReverseRootDownTerminal common stopped _ _ _ _)
+            | protectedRecordVersionWord prior == 3 && stopped < renewal ->
+                withRecordKey (renewedUpDownKey project renewal) $ \key ->
+                    withModeResult (productionResourceImageDigest session) $ \resources -> do
+                        let (_, _, _, _, _, _, plan, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = common
+                            receipt = encodeFields ["v1", plan, showWord stopped, resources]
+                        observed <- readProtectedRecord session key
+                        case observed of
+                            Left failure -> pure (Left (ModeStoreFailure failure))
+                            Right Nothing ->
+                                fmap (either (Left . ModeStoreFailure) (const (Right ()))) $
+                                    compareAndSwapProtectedRecord session key ExpectAbsent receipt
+                            Right (Just existing)
+                                | protectedRecordVersionWord existing == 1 && protectedRecordBytes existing == receipt -> pure (Right ())
+                                | otherwise -> pure (Left (ModeMalformedRecord "renewed Up's retained Down"))
+        _ -> pure (Right ())
+
+renewedUpDownKey :: InstalledProjectIdentity projectId -> Word64 -> Either ModeError RecordKey
+renewedUpDownKey project renewal =
+    either (Left . ModeStoreFailure) Right $
+        mkRecordName ("renewed-up-down/" <> installedProjectName project <> "/" <> showWord renewal) >>= mkRecordKey
+
+productionResourceImageDigest :: ProtectedSession session -> IO (Either ModeError Text)
+productionResourceImageDigest session = do
+    listed <- listProtectedRecords session
+    case listed of
+        Left failure -> pure (Left (ModeStoreFailure failure))
+        Right keys -> do
+            members <- traverse readMember (filter (Text.isPrefixOf "resource." . recordKeyText) keys)
+            pure (checkpointDigest . ByteString.concat <$> sequence members)
+  where
+    readMember key = do
+        observed <- readProtectedRecord session key
+        pure $ case observed of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right Nothing -> Left (ModeMalformedRecord "the retained resource image changed while read")
+            Right (Just record) ->
+                Right $
+                    frameWire (TextEncoding.encodeUtf8 (recordKeyText key))
+                        <> frameWire (TextEncoding.encodeUtf8 (showWord (protectedRecordVersionWord record)))
+                        <> frameWire (protectedRecordBytes record)
+
+protectedRecordVersionWord :: ProtectedRecord -> Word64
+protectedRecordVersionWord = recordVersionWord . protectedRecordVersion
+
+verifyRetainedDownForRefusedUp ::
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    Word64 ->
+    VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+    CanonicalPlanSnapshot ->
+    IO (Either ModeError Bool)
+verifyRetainedDownForRefusedUp session project generation snapshot canonical =
+    withRecordKey (renewedUpDownKey project generation) $ \key -> do
+        observed <- readProtectedRecord session key
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right Nothing -> pure (Right False)
+            Right (Just record) -> case decodeFields (protectedRecordBytes record) of
+                ["v1", plan, stopped, resources]
+                    | protectedRecordVersionWord record == 1
+                    , Just prior <- readWord stopped
+                    , prior > 0 && prior < generation ->
+                        if plan /= planSnapshotPlanDigest snapshot
+                            then pure (Right False)
+                            else withModeResult (productionResourceImageDigest session) $ \current ->
+                                if current == resources then verifyRefusal plan else pure (Right False)
+                _ -> pure (Left (ModeMalformedRecord "renewed Up's retained Down"))
+  where
+    verifyRefusal plan = withModeResult (productionSnapshotChildPlans session generation snapshot canonical) $ \children ->
+        withModeResult (pure (either (Left . ModeMalformedRecord) Right (canonicalPlanRecoveryFramesKernel canonical))) $ \frames ->
+            case frames of
+                (root, _, _, _) : _ | Map.keys children == sort (nub [frame | (frame, _, _, _) <- frames, frame /= root]) -> do
+                    let preserved = concat [names | (frame, names, "preserve", _) <- frames, frame == root]
+                    rootOperations <- currentOperations plan
+                    childOperations <- traverse currentOperations (Map.elems children)
+                    withModeResult (pure ((,) <$> rootOperations <*> sequence childOperations)) $ \(own, remote) -> do
+                        let attempted = filter ((`notElem` preserved) . snd) own
+                        if null attempted || any (not . null) remote
+                            then pure (Right False)
+                            else fmap (fmap refusedWithoutAcquisition . sequence) (traverse (readAttempt plan) attempted)
+                _ -> pure (Right False)
+    readAttempt plan (sid, operation) = do
+        phase <- sessionResult (readManifestOperationPhase session plan sid operation)
+        outcome <- sessionResult (readRootOperationOutcome session plan sid operation)
+        pure ((\observed recorded -> (operation, observed, recorded)) <$> phase <*> outcome)
+    refusedWithoutAcquisition attempts =
+        let refusals = [operation | (operation, Just "StepObservedTerminal", Nothing) <- attempts]
+         in not (null refusals) && all (settledByRefusal refusals) attempts
+    settledByRefusal refusals attempted = case attempted of
+        (_, Just "StepObservedTerminal", Nothing) -> True
+        (operation, Just "Released", Just ("released", _)) -> operation `elem` refusals
+        _ -> False
+    currentOperations plan = do
+        manifest <- sessionResult (verifySessionManifest session plan)
+        pure $ fmap (concatMap operations . manifestSessions) manifest
+    operations member
+        | manifestSessionGeneration member == Just generation = map (\operation -> (manifestSessionId member, operation)) (manifestSessionOperations member)
+        | otherwise = []
+    sessionResult action = fmap (either (Left . ModeSessionFailure) Right) action
+
 recordUnboundLease ::
     ProtectedStore ->
     ProtectedSession session ->
@@ -11333,12 +11471,13 @@ recordUnboundLease store session project run epoch rearmClosed =
                                     _ -> Nothing
                      in case terminalTarget (protectedRecordBytes record) of
                             Just target | brokerEpochWord epoch > target -> do
-                                deleted <-
-                                    compareAndDeleteProtectedRecord
-                                        session
-                                        key
-                                        (ExpectVersion (protectedRecordVersion record))
-                                pure (either (Left . ModeStoreFailure) Right deleted)
+                                withModeResult (archiveProductionDown session project (brokerEpochWord epoch) record) $ \() -> do
+                                    deleted <-
+                                        compareAndDeleteProtectedRecord
+                                            session
+                                            key
+                                            (ExpectVersion (protectedRecordVersion record))
+                                    pure (either (Left . ModeStoreFailure) Right deleted)
                             _ -> pure (Left ModeReverseRootInProgress)
 
 initializeProfileSlot ::

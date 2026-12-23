@@ -39,6 +39,7 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     persistResourceSettlementKernel,
     persistResourcePhasePredecessorKernel,
     verifyResourceRecordSetKernel,
+    verifyAbandonedHarnessRecordSetKernel,
     withVerifiedResourceRecordBundleKernel,
     resourceRecordPrefixKernel,
     resourceRecordKeyKernel,
@@ -259,7 +260,49 @@ verifyResourceRecordSetKernel ::
     [(Text, ByteString, Bool)] ->
     Map.Map (Text, Text) Bool ->
     Either Text (VerifiedResourceRecordSet scope planId)
-verifyResourceRecordSetKernel bound canonical expectedStore framePlans keyedBytes committedDispositions = do
+verifyResourceRecordSetKernel bound canonical expectedStore framePlans keyedBytes committedDispositions =
+    verifyRecordSet bound canonical expectedStore framePlans keyedBytes committedDispositions (\expected actual -> Right (actual == expected))
+
+{- | An abandoned Harness may leave an incomplete forward prefix. Missing
+members require a known plan journal with no possible acquisition for their owning node.
+-}
+verifyAbandonedHarnessRecordSetKernel ::
+    BoundPlanSnapshot scope specDigest planDigest planId ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    Map.Map Text Text ->
+    [(Text, ByteString, Bool)] ->
+    Map.Map (Text, Text) Bool ->
+    Map.Map Text [Text] ->
+    Either Text (VerifiedResourceRecordSet scope planId)
+verifyAbandonedHarnessRecordSetKernel bound canonical expectedStore framePlans keyedBytes committedDispositions journaled =
+    verifyRecordSet bound canonical expectedStore framePlans keyedBytes committedDispositions $ \expected actual -> do
+        frames <- canonicalPlanRecoveryFramesKernel canonical
+        case frames of
+            [] -> Right (actual == expected)
+            (root, _, _, _) : _ -> Right (all (`elem` expected) actual && all (provedUnreached root frames) (filter (`notElem` actual) expected))
+  where
+    provedUnreached root frames (frame, resource) =
+        case ([operations | (owner, operations, _, _) <- frames, owner == frame, resource `elem` operations], ownerPlan frame >>= (`Map.lookup` journaled)) of
+            ([operations], Just recorded) -> all (unreached recorded) operations
+            _ -> False
+      where
+        ownerPlan owner
+            | owner == root = Just (canonicalPlanSnapshotDigest canonical)
+            | otherwise = Map.lookup owner framePlans
+        unreached recorded operation =
+            all (\key -> key /= operation && not ((operation <> ":") `Text.isPrefixOf` key)) recorded
+
+verifyRecordSet ::
+    BoundPlanSnapshot scope specDigest planDigest planId ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    Map.Map Text Text ->
+    [(Text, ByteString, Bool)] ->
+    Map.Map (Text, Text) Bool ->
+    ([(Text, Text)] -> [(Text, Text)] -> Either Text Bool) ->
+    Either Text (VerifiedResourceRecordSet scope planId)
+verifyRecordSet bound canonical expectedStore framePlans keyedBytes committedDispositions checkMembership = do
     require "resource record set bound snapshot differs" (boundPlanSnapshotBytesKernel bound == canonicalPlanSnapshotBytes canonical)
     require "resource record set store identity is empty" (not (Text.null expectedStore))
     require "resource record set plan digest is empty" (not (Text.null expectedPlan))
@@ -277,7 +320,8 @@ verifyResourceRecordSetKernel bound canonical expectedStore framePlans keyedByte
     let actual = sort [(frame, resource) | (ResourceRecordMember _ frame resource _ _ _ _ _ _ _, _) <- members]
         expected = sort expectedMembers
     require "resource record set contains duplicate members" (length actual == length (nub actual))
-    require "resource record set membership differs from the snapshot" (actual == expected)
+    membership <- checkMembership expected actual
+    require "resource record set membership differs from the snapshot" membership
     mapM_ checkDisposition members
     let canonicalMembers = sortOn memberCoordinate (map fst members)
         digest =

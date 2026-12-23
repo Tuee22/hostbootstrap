@@ -88,6 +88,7 @@ import PrepareFixture (bindFixtureGate, gateFor, gateForEffect, gateForValues, m
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath (takeDirectory, (</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified TestDependency
@@ -2142,7 +2143,7 @@ assertPlannedReceiptRebindingBoundary =
     SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
         description <- SourceGuard.readPackageDescription
         path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Reconcile"
-        source <- readFile path
+        source <- readFile' path
         definitions <- either assertFailure pure (SourceGuard.haskellDefinitionNames source)
         exports <-
             maybe
@@ -2162,7 +2163,7 @@ assertCanonicalPreparationSurface =
     SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
         description <- SourceGuard.readPackageDescription
         path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Reconcile"
-        source <- readFile path
+        source <- readFile' path
         definitions <- either assertFailure pure (SourceGuard.haskellDefinitionNames source)
         exports <-
             maybe
@@ -2179,7 +2180,7 @@ assertCanonicalPreparationSurface =
             privateSetSurface = ["OperationPreconditionSet", "withOperationPreconditions", "zeroDependencyPreconditions"]
         sort (filter (`elem` (required <> retired)) definitions) @?= required
         sort (filter (`elem` (required <> retired <> privateSetSurface)) exports) @?= required
-        rationale <- readFile (takeDirectory (takeDirectory packageRoot) </> "DEVELOPMENT_PLAN" </> "rationale.md")
+        rationale <- readFile' (takeDirectory (takeDirectory packageRoot) </> "DEVELOPMENT_PLAN" </> "rationale.md")
         assertBool
             "the canonical preparation guard names an existing rationale heading"
             ("### Preparation owns fresh dependency observations" `elem` lines rationale)

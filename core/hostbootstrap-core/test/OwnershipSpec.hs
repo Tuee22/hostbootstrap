@@ -92,6 +92,7 @@ import ReservationReleaseSpec (foreignReleaseRefused)
 import qualified SourceGuard
 import System.Directory (createDirectory, doesDirectoryExist, doesPathExist, getCurrentDirectory)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
@@ -495,7 +496,7 @@ identityActTests =
         outcome @?= (Left refusal :: Either OwnershipFault ())
     , testCase "the host wall delegates both conditional namespace acts to the seam" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Wsl2" </> "GlobalWall" </> "Host.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Wsl2" </> "GlobalWall" </> "Host.hs")
             SourceGuard.countHaskellIdentifier "withConfirmedIdentity" source @?= 0
             for_ ["deleteWallFile", "renameOpenFile"] $ \name -> do
                 tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name source)
@@ -748,14 +749,14 @@ reportedTests =
                 other -> assertFailure ("expected two unsupported refusals, got " <> show other)
     , testCase "the reported face names no row and reaches no primitive" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             fields <- OwnershipFixture.expectRight (SourceGuard.recordFieldNames "OwnershipPrimitive" source)
             assertBool "the actual primitive fields are present" (not (null fields))
             [name | name <- fields, not (elem name reportedPrimitiveVocabulary)] @?= []
             reportedPrimitiveReferences source @?= Right []
     , testCase "the reported-face guard rejects every primitive vocabulary name" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             let (before, after) = break (isInfixOf "-- Shared steps") (lines source)
             assertBool "the reported/shared boundary exists" (not (null after))
             for_ reportedPrimitiveVocabulary $ \name -> do
@@ -763,7 +764,7 @@ reportedTests =
                 reportedPrimitiveReferences violating @?= Right [name]
     , testCase "both faces settle each shared clause through one computation" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             traverse_
                 ( \shared ->
                     assertBool
@@ -1138,7 +1139,7 @@ tapeTests =
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ ->
             for_ storeAdapterOwners $ \owner -> do
                 let directory = if owner == ["HostBootstrap", "Cluster", "Ownership.hs"] then "internal" </> "cluster-ownership" else "src"
-                source <- readFile (packageRoot </> directory </> foldr1 (</>) owner)
+                source <- readFile' (packageRoot </> directory </> foldr1 (</>) owner)
                 assertBool
                     (show owner <> " no longer imports the record tape")
                     (SourceGuard.importsModule "HostBootstrap.Ownership.Tape" source)
@@ -1154,7 +1155,7 @@ tapeTests =
     , testCase "both readers of the little-endian wire share one word reader" $
         withMainSourceRoot $ \sourceRoot ->
             for_ littleEndianReaders $ \reader -> do
-                source <- readFile (sourceRoot </> foldr1 (</>) reader)
+                source <- readFile' (sourceRoot </> foldr1 (</>) reader)
                 assertBool
                     (show reader <> " no longer imports the shared word reader")
                     (SourceGuard.importsModule "HostBootstrap.Wire.LittleEndian" source)
@@ -1252,7 +1253,7 @@ seamTests =
         withOwnershipRow (unreachableRow noCapabilities) rowCapabilities @?= noCapabilities
     , testCase "the classifier identifier count and gate spellings stay declared" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             -- Export, signature, definition and twelve gated call sites.
             -- Behavioural cases separately hold refusal ordering.
             SourceGuard.countHaskellIdentifier "clauseRefusal" source @?= 15
@@ -1273,7 +1274,7 @@ seamTests =
                 ]
     , testCase "the seam carries no runner, no pathname policy, and no durable record" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             traverse_
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier source @?= 0)
                 [ "HostCommand"
@@ -1465,8 +1466,8 @@ storedReentryTests =
                 result @?= (Left (OwnershipUnsupported "this record describes a kernel object, not a reported object") :: Either OwnershipFault ())
     , testCase "stored evidence is nominal and its sole mint uses the existing decoder" $
         withCoreSourceRoot $ \sourceRoot -> do
-            tape <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Tape.hs")
-            primitive <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            tape <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Tape.hs")
+            primitive <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             let tokens = SourceGuard.haskellTokens tape
             assertBool
                 "the stored entry index is nominal"
@@ -1501,7 +1502,7 @@ storedReentryTests =
               , not (null names)
               ]
                 @?= []
-            primitive <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            primitive <- readFile' (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             exports <-
                 maybe
                     (assertFailure "the ownership export list is absent")
@@ -1532,7 +1533,7 @@ storedCallerAdoptionTests :: [TestTree]
 storedCallerAdoptionTests =
     [ testCase "data-root release and recovery retain stored origin evidence" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Harness" </> "DataRoot.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Harness" </> "DataRoot.hs")
             for_ ["releaseDataRoot", "recoverDataRoot"] $ \name -> do
                 tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name source)
                 assertBool (name <> " must read its stored origin") (elem "readStoredRecordUnder" tokens)
@@ -1541,7 +1542,7 @@ storedCallerAdoptionTests =
             SourceGuard.countHaskellIdentifier "readRecordUnder" source @?= 0
     , testCase "generated-config release and recovery retain stored origin evidence" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Harness" </> "GeneratedConfig.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Harness" </> "GeneratedConfig.hs")
             for_ ["releaseGeneratedConfig", "recoverGeneratedConfig"] $ \name -> do
                 tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name source)
                 assertBool (name <> " must read its stored origin") (elem "readStoredRecordUnder" tokens)
@@ -1551,7 +1552,7 @@ storedCallerAdoptionTests =
             SourceGuard.countHaskellIdentifier "readRecordUnder" source @?= 0
     , testCase "shipped give-back retains stored origin evidence" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "inEntry" source)
             assertBool "the shipped entry reads stored evidence" (elem "readStoredRecordUnder" tokens)
             assertBool "the shipped entry consumes stored evidence" (elem "reenterStoredOwnedObject" tokens)
@@ -1574,7 +1575,7 @@ storedCallerAdoptionTests =
                 @?= 1
     , testCase "provider claim re-entry retains stored origin evidence" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Provider" </> "Ownership.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Provider" </> "Ownership.hs")
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withBoundInstanceClaim" source)
             for_
                 [ "readStoredRecordUnder"
@@ -1589,7 +1590,7 @@ storedCallerAdoptionTests =
             SourceGuard.countHaskellIdentifier "reenterReportedObject" source @?= 0
     , testCase "cluster node-claim re-entry retains stored origin evidence" $
         SourceGuard.withPackageSourceIn ["internal", "cluster-ownership"] $ \_ sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withBoundNodeClaim" source)
             for_
                 [ "readStoredRecordUnder"
@@ -1624,7 +1625,7 @@ storedCallerAdoptionTests =
                 $ \name ->
                     assertBool ("Colima cleanup must retain " <> name) (elem name tokens)
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                native <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
+                native <- readFile' (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
                 clauses <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionClauseTokens "posixReleaseManifestEntry" native)
                 let nativeTokens = concat clauses
                 for_
@@ -1646,7 +1647,7 @@ storedCallerAdoptionTests =
             SourceGuard.countHaskellIdentifier "readVersionedRecordUnder" source @?= 0
     , testCase "POSIX namespace operations retain descriptor-relative parent lookup" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            native <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
+            native <- readFile' (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
             for_ ["getSymbolicLinkStatus", "createDirectory", "createLink", "removeDirectory", "removeLink"] $ \name -> do
                 SourceGuard.countHaskellIdentifier name native @?= 0
                 SourceGuard.countHaskellIdentifier name (name <> " target") @?= 1
@@ -1974,9 +1975,9 @@ entryLifetimeTests =
             doesPathExist target >>= (@?= False)
     , testCase "every typed effect follows the shared live-entry check and tokens retain the session" $
         withCoreSourceRoot $ \sourceRoot -> do
-            primitive <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
-            internal <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
-            protected <- readFile (sourceRoot </> "HostBootstrap" </> "Protected.hs")
+            primitive <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
+            internal <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Internal.hs")
+            protected <- readFile' (sourceRoot </> "HostBootstrap" </> "Protected.hs")
             let edges =
                     [ ("enterOwnedObject", "withLiveOwnershipEntry")
                     , ("enterReportedObject", "withLiveOwnershipEntry")
@@ -2254,7 +2255,7 @@ scopedReadAdoptionTests :: [TestTree]
 scopedReadAdoptionTests =
     [ testCase "the host wall delegates its bytes to the shared scope" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Wsl2" </> "GlobalWall" </> "Host.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Wsl2" </> "GlobalWall" </> "Host.hs")
             names <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionNames source)
             assertBool "the wall has no local readWholeObject transaction" (not (elem "readWholeObject" names))
             observed <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "observeWallFile" source)
@@ -2264,7 +2265,7 @@ scopedReadAdoptionTests =
                 SourceGuard.countHaskellIdentifier name source @?= 0
     , testCase "the generated config delegates payload bytes to the shared scope" $
         withMainSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Harness" </> "GeneratedConfig.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Harness" </> "GeneratedConfig.hs")
             names <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionNames source)
             assertBool "the config has no local readThroughRow transaction" (not (elem "readThroughRow" names))
             checked <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "payloadStillMatches" source)

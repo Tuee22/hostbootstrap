@@ -73,6 +73,8 @@ module HostBootstrapDemo.Commands (
     hostAcceleratorDaemonArgs,
     hostAcceleratorDaemonLaunch,
     renderRetainedDaemonOutput,
+    finishDaemonStartup,
+    untrackedCleanupRefusal,
     hostAcceleratorDaemonPowerShellScript,
     hostClusterStateDirectory,
     hostAcceleratorSubstrate,
@@ -146,6 +148,7 @@ module HostBootstrapDemo.Commands (
     durableReadbackDiagnostics,
     durableMarker,
     closeE2E,
+    liftAssertionLeaf,
     e2eRunnerArgs,
     e2eVerdict,
     registryRestartArgs,
@@ -185,8 +188,11 @@ module HostBootstrapDemo.Commands (
     registryEndpoint,
     demoObjectStoreEndpoint,
     objectStoreClusterEndpoint,
+    awaitDemoReadiness,
+    classifyExitZeroProbe,
     responseStatus,
     withDigestQuery,
+    withRegistryBucketCredential,
     withWsl2SwapStorage,
     uploadSessionUrl,
     canaryBlobDigest,
@@ -204,7 +210,7 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.MVar (modifyMVar, modifyMVar_, newMVar, readMVar)
-import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, displayException, finally, fromException, mask, onException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, bracket, displayException, finally, fromException, mask, throwIO, toException, try)
 import Control.Monad (join, unless, void, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
@@ -216,6 +222,7 @@ import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import Data.Char (isDigit, isHexDigit, isSpace, toLower)
+import Data.Either (lefts)
 import qualified Data.Foldable as Foldable
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, tails)
@@ -337,6 +344,8 @@ import HostBootstrap.Config.Schema (projectConfigSnapshotHash, projectConfigSnap
 import HostBootstrap.Config.Vocab (Mount (..), PodResources (..))
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Detached (
+    DetachedChild,
+    DetachedIO,
     DetachedLaunch,
     awaitDetachedChild,
     detachedChildOutput,
@@ -345,7 +354,6 @@ import HostBootstrap.Detached (
     liftDetachedIO,
     mkDetachedOutputSink,
     mkDetachedWorkingDirectory,
-    onDetachedException,
     renderDetachedLaunchError,
     terminateDetachedChild,
     tryDetachedIO,
@@ -408,7 +416,7 @@ import HostBootstrap.Harness (
     variantIdText,
  )
 import HostBootstrap.HostConfig (HostConfig (..), buildHostConfig)
-import HostBootstrap.HostTool (HostTool (Cabal, Docker, Helm, Kill, Kind, Kubectl, Lima, Mc, PowerShell, Ps, Tar, Wsl), mkAbsExe, toolCommandName)
+import HostBootstrap.HostTool (HostTool (Cabal, Docker, Helm, Kill, Kind, Kubectl, Lima, Mc, PowerShell, Ps, Tar), mkAbsExe, toolCommandName)
 import HostBootstrap.Incus (IncusVM (..))
 import HostBootstrap.Lifecycle.Execution (
     StepExecution,
@@ -620,14 +628,14 @@ import HostBootstrap.Step (
 import qualified HostBootstrap.Step as Step
 import HostBootstrap.Substrate (Substrate (Substrate), SubstrateName (LinuxCpu, LinuxGpu, WindowsCpu, WindowsGpu), detect, isAppleSilicon, isLinux, isWindows, parseDockerArch, parseSubstrateName, renderArch, renderSubstrateName, substrateArch, substrateName)
 import HostBootstrap.Substrate.Provider (
-    HostEffect (..),
+    HostEffect,
     HostPathShare (..),
     Membership,
     ProviderKind (..),
-    ProviderProvisionPlan (..),
+    ProviderProvisionPlan (provisionWallDecision),
     ProviderWallDecision (..),
     ProviderWallDimension (..),
-    RebootReadyPlan (..),
+    RebootReadyPlan (rebootStartEffects),
     StagedFile (..),
     SubstrateProvider,
     VMHandles (..),
@@ -677,12 +685,15 @@ import HostBootstrap.Substrate.Provider.Backend (
     runRetainedProviderDelete,
     runRetainedProviderReady,
     runRetainedProviderStop,
+    runWsl2ProviderProvisionCall,
     withProviderBoundExec,
     withProviderShareDependency,
     withResolvedProviderBinding,
  )
 import HostBootstrap.Substrate.Provider.Reconcile (
+    PreparedProviderProvision,
     PreparedProviderReady,
+    ProviderProvisionCallResult,
     ProviderShareDependency,
     carryProviderShareSettlement,
     carryRunningProviderSettlement,
@@ -701,17 +712,8 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     withProviderProvisionSettlement,
     withProviderShareSettlement,
  )
-import HostBootstrap.Wsl2 (Wsl2VM (..), wslShutdownArgs)
-import HostBootstrap.Wsl2.GlobalWall (PersistedWallRecord (persistedFenceValue))
-import HostBootstrap.Wsl2.GlobalWall.Host (
-    AppliedWslConfigFile,
-    CurrentUserWallRequest,
-    HostWallError (HostWallJournalFailure, HostWallNoActiveRecord),
-    appliedWslConfigRecord,
-    hostWallOwnershipPresent,
-    mkCurrentUserWallRequest,
- )
-import HostBootstrap.Wsl2.GlobalWall.Windows (applyCurrentUserGlobalWall, restoreCurrentUserGlobalWall)
+import HostBootstrap.Wsl2 (Wsl2VM (..))
+import HostBootstrap.Wsl2.GlobalWall.Host (HostWallError (HostWallJournalFailure), hostWallOwnershipPresent)
 import HostBootstrapDemo.Accelerator (backendName)
 import HostBootstrapDemo.Accelerator.Daemon (WorkerSupervisor (..), acceleratorBackendForSubstrate, acquireAcceleratorWorker, parseWebSocketEndpoint, runAcceleratorIngress)
 import HostBootstrapDemo.ClusterConfig (
@@ -786,11 +788,11 @@ import Network.Socket (Socket, close)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
 import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, getPermissions, listDirectory, makeAbsolute, removeFile, renameFile, setPermissions, withCurrentDirectory)
-import System.Environment (getEnv, getEnvironment, getExecutablePath, setEnv, unsetEnv)
+import System.Environment (getEnv, getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), die)
 import System.FilePath (normalise, takeDirectory, takeFileName, (</>))
 import qualified System.FilePath.Posix as Posix
-import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
+import System.IO (hFlush, hPutStr, hPutStrLn, readFile', stderr, stdout)
 import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
@@ -2057,10 +2059,24 @@ folds a @curl@ into a lift frame; 'pollRolloutOrDie' is the rollout-style wait �
 echo a retry note between attempts and the probe's stdout on success, die on timeout.
 -}
 exitZeroProbe :: HostTool -> [String] -> PollProbe ()
-exitZeroProbe tool args c = classify <$> runTool c tool args
+exitZeroProbe tool args c = classifyExitZeroProbe tool <$> runTool c tool args
+
+-- | Preserve the last command observation while retrying a guest readiness probe.
+classifyExitZeroProbe :: HostTool -> Either String (ExitCode, String, String) -> ProbeResult ()
+classifyExitZeroProbe _ (Right (ExitSuccess, _, _)) = ProbeReady ()
+classifyExitZeroProbe tool (Left err) = NotReady (toolCommandName tool ++ ": " ++ err)
+classifyExitZeroProbe tool (Right (ExitFailure code, out, err)) =
+    NotReady (intercalate "\n" (status : diagnostics))
   where
-    classify (Right (ExitSuccess, _, _)) = ProbeReady ()
-    classify _ = NotReady "command has not succeeded"
+    status = toolCommandName tool ++ " failed (exit " ++ show code ++ ")"
+    diagnostics = filter (not . null) (map strip [err, out])
+    strip = T.unpack . T.strip . T.pack
+
+-- | Report the bounded poll's own failure through the structured lifecycle exception.
+awaitDemoReadiness :: PollPolicy -> String -> PollProbe () -> HostConfig -> IO (ObservedReady witness)
+awaitDemoReadiness policy label probe cfg = do
+    outcome <- awaitObservedReady policy label probe cfg
+    either (throwIO . LifecycleFailure . renderPollError) pure outcome
 
 stdoutProbe :: HostTool -> [String] -> PollProbe String
 stdoutProbe tool args c = classify <$> runTool c tool args
@@ -2229,23 +2245,24 @@ retry covers the window between pod-Ready and its S3 endpoint accepting a
 MakeBucket.
 -}
 ensureRegistryBucket :: ObservedReady ObjectStoreReady -> HostConfig -> String -> IO ()
-ensureRegistryBucket _objectStoreReady cfg endpoint = do
-    -- The credential is in the process environment only while the one @mc mb@ run needs it:
-    -- the interpreter has no per-command environment overlay, so the setting is bracketed.
-    setEnv "MC_HOST_local" credentialUrl
-    -- The @Ready ObjectStoreReady@ witness proves the store rolled out before we make the
-    -- bucket, so the @s3@ driver's "bucket must pre-exist" invariant is a type
-    -- dependency here, not a comment.
-    ( pollRolloutOrDie
+ensureRegistryBucket _objectStoreReady cfg endpoint =
+    withRegistryBucketCredential credentialUrl $
+        pollRolloutOrDie
             cfg
             rolloutPoll
             "deploy-object-store: S3 endpoint not ready for bucket create; retrying"
             "deploy-object-store: could not create the registry bucket"
             (stdoutProbe Mc ["mb", "--ignore-existing", "local/" ++ registryBucket])
-        )
-        `finally` unsetEnv "MC_HOST_local"
   where
     credentialUrl = "http://" ++ objectStoreAccessKey ++ ":" ++ objectStoreSecretKey ++ "@" ++ endpoint
+
+-- | Restore the ambient alias even if publishing the temporary credential or running @mc@ fails.
+withRegistryBucketCredential :: String -> IO result -> IO result
+withRegistryBucketCredential credential action =
+    bracket (lookupEnv alias) restoreAlias $ \_ -> setEnv alias credential >> action
+  where
+    alias = "MC_HOST_local"
+    restoreAlias = maybe (unsetEnv alias) (setEnv alias)
 
 {- | @deploy-registry@ (the demo's contributed workload step): stand up the
 in-cluster OCI registry the @push-image@ step pushes to. A single @registry:2@
@@ -3549,92 +3566,41 @@ startHostAcceleratorDaemonAction stepCfg execution
                                     env0
                     mask $ \restore -> do
                         claimHostAcceleratorDaemon session
-                        let abortTracked = do
-                                cleanup <- try (stopHostAcceleratorDaemonUnlocked cfg ctx session) :: IO (Either SomeException ())
-                                case cleanup of
-                                    Right () -> pure ()
-                                    Left err ->
-                                        ioError
-                                            ( userError
-                                                ( "accelerator-daemon: startup failed and owned cleanup also failed; preserving lifecycle state: "
-                                                    ++ show err
-                                                )
-                                            )
-                            awaitReadiness pid =
-                                restore (waitForHostAcceleratorDaemonReady cfg pid daemonExe readyPath hostDaemonReadyAttempts)
-                                    `onException` abortTracked
-                            announceReady pid =
-                                restore (putStrLn (hostDaemonReadyMessage endpoint pid))
-                                    `onException` abortTracked
-                            -- @quoteChildOutput@ is the § CC half of the launch: a
-                            -- daemon that dies before readiness names its own cause
-                            -- from its retained output instead of collapsing to
-                            -- "the process is gone". It runs before 'abortTracked',
-                            -- which removes the sink along with the other lifecycle
-                            -- witnesses.
-                            finishTracked quoteChildOutput pid = do
-                                readiness <- awaitReadiness pid
-                                case readiness of
-                                    Left err -> do
-                                        retained <- quoteChildOutput
-                                        abortTracked
-                                        die (err ++ renderRetainedDaemonOutput retained)
-                                    Right () -> announceReady pid
+                        let releaseClaim = releaseHostAcceleratorDaemon session
+                            stopOwned = stopHostAcceleratorDaemonUnlocked cfg ctx session
+                            ready pid = restore $ do
+                                readiness <- waitForHostAcceleratorDaemonReady cfg pid daemonExe readyPath hostDaemonReadyAttempts
+                                either daemonFailure pure readiness
+                                putStrLn (hostDaemonReadyMessage endpoint pid)
+                            emptyOutput = pure (Right T.empty)
+                            failLaunch :: String -> IO a
+                            failLaunch reason = finishDaemonStartup id emptyOutput (try releaseClaim) (Left (toException (LifecycleFailure reason)))
                             startWindows = do
-                                putStrLn "accelerator-daemon: launching the hidden Windows host daemon"
-                                let abortWindowsLaunch = do
-                                        tracked <- doesFileExist pidPath
-                                        if tracked
-                                            then abortTracked
-                                            else do
-                                                removeIfExists readyPath
-                                                releaseHostAcceleratorDaemon session
-                                pid <-
-                                    restore (startWindowsHostAcceleratorDaemon cfg daemonExe pidPath daemonOverrides)
-                                        `onException` abortWindowsLaunch
-                                -- The hidden PowerShell parent owns the Windows
-                                -- child's streams, so there is no sink to quote.
-                                finishTracked (pure T.empty) pid
+                                let launch = restore $ do
+                                        putStrLn "accelerator-daemon: launching the hidden Windows host daemon"
+                                        startWindowsHostAcceleratorDaemon cfg daemonExe pidPath daemonOverrides
+                                pid <- try launch >>= finishDaemonStartup id emptyOutput (try stopOwned)
+                                try (ready pid) >>= finishDaemonStartup id emptyOutput (try stopOwned)
                             startPosix = do
                                 launch <-
                                     either
-                                        (\err -> releaseHostAcceleratorDaemon session >> die ("accelerator-daemon: " ++ err))
+                                        (failLaunch . ("accelerator-daemon: " ++))
                                         pure
                                         (hostAcceleratorDaemonLaunch daemonExe hostAcceleratorDaemonArgs daemonEnv (takeDirectory daemonExe) outputPath)
-                                -- Acquire-and-spawn is total (§ HH), so a failed
-                                -- launch is a value rather than an exception and
-                                -- needs no unmasked window to be reported: it
-                                -- either created no child, or the body below owns
-                                -- the one it created.
-                                launched <- withDetachedChild launch $ \child -> do
-                                    let abortUntracked = do
-                                            removed <- liftDetachedIO (try (removeIfExists pidPath) :: IO (Either SomeException ()))
-                                            removedReady <- liftDetachedIO (try (removeIfExists readyPath) :: IO (Either SomeException ()))
-                                            _ <- tryDetachedIO (terminateDetachedChild child)
-                                            waited <- tryDetachedIO (awaitDetachedChild 5000000 child)
-                                            case (removed, removedReady, waited) of
-                                                (Right (), Right (), Right (Just _)) -> liftDetachedIO (releaseHostAcceleratorDaemon session)
-                                                _ -> liftDetachedIO (ioError (userError (untrackedCleanupRefusal removed removedReady waited)))
-                                        trackChild pid = do
-                                            liftDetachedIO (restore (writeHostAcceleratorDaemonPidAtomic pidPath (show pid)))
-                                                `onDetachedException` abortUntracked
-                                            readiness <- liftDetachedIO (awaitReadiness (show pid))
-                                            case readiness of
-                                                Left err -> do
-                                                    retained <- detachedChildOutput child
-                                                    liftDetachedIO (abortTracked >> die (err ++ renderRetainedDaemonOutput retained))
-                                                Right () -> liftDetachedIO (announceReady (show pid))
-                                    mpid <- detachedChildPid child `onDetachedException` abortUntracked
-                                    case mpid of
-                                        Nothing -> do
-                                            abortUntracked
-                                            liftDetachedIO (die "accelerator-daemon: process id unavailable; terminated untrackable daemon")
-                                        Just pid -> trackChild pid
-                                case launched of
-                                    Right () -> pure ()
-                                    Left err -> do
-                                        releaseHostAcceleratorDaemon session
-                                        die ("accelerator-daemon: " ++ renderDetachedLaunchError err)
+                                launched <- withDetachedChild launch useChild
+                                either (failLaunch . ("accelerator-daemon: " ++) . renderDetachedLaunchError) pure launched
+                            useChild :: DetachedChild child -> DetachedIO child ()
+                            useChild child = do
+                                let capture = tryDetachedIO (detachedChildOutput child)
+                                    cleanUntracked = tryDetachedIO (abortUntrackedDaemon child pidPath readyPath releaseClaim)
+                                    requirePid = do
+                                        observed <- detachedChildPid child
+                                        maybe (liftDetachedIO (daemonFailure "accelerator-daemon: process id unavailable")) pure observed
+                                pid <- tryDetachedIO requirePid >>= finishDaemonStartup liftDetachedIO capture cleanUntracked
+                                let track = restore (writeHostAcceleratorDaemonPidAtomic pidPath (show pid))
+                                liftDetachedIO (try track) >>= finishDaemonStartup liftDetachedIO capture cleanUntracked
+                                attempted <- liftDetachedIO (try (ready (show pid)))
+                                finishDaemonStartup liftDetachedIO capture (liftDetachedIO (try stopOwned)) attempted
                         if isWindows (hcSubstrate cfg)
                             then startWindows
                             else startPosix
@@ -3645,14 +3611,71 @@ hostDaemonReadyMessage :: String -> String -> String
 hostDaemonReadyMessage endpoint pid =
     concat ["accelerator-daemon: host daemon ready at ", endpoint, " (pid ", pid, ")"]
 
--- | The refusal for an untracked daemon whose cleanup could not be proved, naming each observation.
-untrackedCleanupRefusal :: Either SomeException () -> Either SomeException () -> Either SomeException (Maybe ExitCode) -> String
-untrackedCleanupRefusal removed removedReady waited =
+{- | Report the launch or readiness failure after observing the child's output
+and attempting cleanup. Cancellation survives diagnostics and cleanup.
+-}
+finishDaemonStartup ::
+    (Monad m) =>
+    (forall a. IO a -> m a) ->
+    m (Either SomeException T.Text) ->
+    m (Either SomeException ()) ->
+    Either SomeException result ->
+    m result
+finishDaemonStartup liftAction output cleanup attempted = case attempted of
+    Right value -> pure value
+    Left primary -> do
+        retained <- if daemonCancellation primary then pure (Right T.empty) else output
+        cleaned <- cleanup
+        liftAction (throwIO (daemonStartupException primary retained cleaned))
+
+daemonStartupException :: SomeException -> Either SomeException T.Text -> Either SomeException () -> SomeException
+daemonStartupException primary retained cleaned =
+    case find daemonCancellation (primary : lefts [void retained, cleaned]) of
+        Just cancelled -> cancelled
+        Nothing
+            | null details -> primary
+            | otherwise -> toException (LifecycleFailure (displayException primary ++ details))
+  where
+    details =
+        either (("\naccelerator-daemon: could not read retained output: " ++) . displayException) renderRetainedDaemonOutput retained
+            ++ either (("\naccelerator-daemon: startup cleanup failed: " ++) . displayException) (const "") cleaned
+
+daemonFailure :: String -> IO a
+daemonFailure = throwIO . LifecycleFailure
+
+daemonCancellation :: SomeException -> Bool
+daemonCancellation failure = isJust (fromException failure :: Maybe SomeAsyncException)
+
+rethrowDaemonCancellation :: Either SomeException result -> IO (Either SomeException result)
+rethrowDaemonCancellation attempted = case attempted of
+    Left failure | daemonCancellation failure -> throwIO failure
+    _ -> pure attempted
+
+abortUntrackedDaemon :: DetachedChild child -> FilePath -> FilePath -> IO () -> DetachedIO child ()
+abortUntrackedDaemon child pidPath readyPath releaseClaim = do
+    removed <- liftDetachedIO (trySynchronous (removeIfExists pidPath))
+    removedReady <- liftDetachedIO (trySynchronous (removeIfExists readyPath))
+    terminated <- tryDetachedIO (terminateDetachedChild child) >>= liftDetachedIO . rethrowDaemonCancellation
+    waited <- tryDetachedIO (awaitDetachedChild 5000000 child) >>= liftDetachedIO . rethrowDaemonCancellation
+    liftDetachedIO $ case (removed, removedReady, waited) of
+        (Right (), Right (), Right (Just _)) -> releaseClaim >> either throwIO pure terminated
+        _ -> daemonFailure (untrackedCleanupRefusal removed removedReady terminated waited)
+
+-- | The refusal for an untracked daemon whose cleanup could not be proved.
+untrackedCleanupRefusal ::
+    Either SomeException () ->
+    Either SomeException () ->
+    Either SomeException () ->
+    Either SomeException (Maybe ExitCode) ->
+    String
+untrackedCleanupRefusal removed removedReady terminated waited =
     concat
         [ "accelerator-daemon: could not prove cleanup of an untracked daemon; preserving lifecycle ownership (pid cleanup="
         , show removed
         , ", readiness cleanup="
         , show removedReady
+        , ", terminate="
+        , show terminated
         , ", process exit="
         , show waited
         , ")"
@@ -3691,7 +3714,7 @@ withHostAcceleratorDaemonStore ::
 withHostAcceleratorDaemonStore ctx use = do
     createDirectoryIfMissing True (hostAcceleratorDaemonDir ctx)
     opened <- openProtectedStore (hostAcceleratorDaemonDir ctx </> ".claims")
-    either (die . T.unpack . protectedErrorMessage) use opened
+    either (daemonFailure . T.unpack . protectedErrorMessage) use opened
 
 {- | Hold the daemon's lifecycle operation for exactly one bracket.
 
@@ -3709,8 +3732,11 @@ withHostAcceleratorDaemonOperation ::
     IO a
 withHostAcceleratorDaemonOperation ctx action =
     withHostAcceleratorDaemonStore ctx $ \store -> do
-        held <- withProtectedEntry store (\session -> Right <$> action session)
-        either (die . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage) pure held
+        held <- withProtectedEntry store (\session -> Right <$> tryIOError (action session))
+        result <- either refuse pure held
+        either throwIO pure result
+  where
+    refuse = daemonFailure . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage
 
 -- | The record naming the daemon this project owns, under that same store.
 hostAcceleratorDaemonOwnerKey :: Either ProtectedError RecordKey
@@ -3726,12 +3752,12 @@ observation and its own write.
 -}
 claimHostAcceleratorDaemon :: ProtectedSession session -> IO ()
 claimHostAcceleratorDaemon session = do
-    key <- either (die . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
+    key <- either (daemonFailure . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
     claimed <- compareAndSwapProtectedRecord session key ExpectAbsent hostAcceleratorDaemonOwnerBytes
     case claimed of
         Right _ -> pure ()
         Left err ->
-            die
+            daemonFailure
                 ( "accelerator-daemon: lifecycle ownership already held: "
                     ++ T.unpack (protectedErrorMessage err)
                 )
@@ -3739,7 +3765,7 @@ claimHostAcceleratorDaemon session = do
 -- | Drop the ownership claim, whatever version it currently carries.
 releaseHostAcceleratorDaemon :: ProtectedSession session -> IO ()
 releaseHostAcceleratorDaemon session = do
-    key <- either (die . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
+    key <- either (daemonFailure . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
     present <- readProtectedRecord session key
     case present of
         Right (Just record) -> do
@@ -3748,9 +3774,9 @@ releaseHostAcceleratorDaemon session = do
                     session
                     key
                     (ExpectVersion (protectedRecordVersion record))
-            either (die . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage) pure dropped
+            either (daemonFailure . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage) pure dropped
         Right Nothing -> pure ()
-        Left err -> die ("accelerator-daemon: " ++ T.unpack (protectedErrorMessage err))
+        Left err -> daemonFailure ("accelerator-daemon: " ++ T.unpack (protectedErrorMessage err))
 
 -- | What the ownership record says. Its presence is the claim; the bytes name it.
 hostAcceleratorDaemonOwnerBytes :: BS.ByteString
@@ -3759,9 +3785,9 @@ hostAcceleratorDaemonOwnerBytes = BSC.pack (demoProject ++ "/accelerator-daemon\
 -- | Whether the ownership claim is currently published.
 hostAcceleratorDaemonOwned :: ProtectedSession session -> IO Bool
 hostAcceleratorDaemonOwned session = do
-    key <- either (die . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
+    key <- either (daemonFailure . T.unpack . protectedErrorMessage) pure hostAcceleratorDaemonOwnerKey
     present <- readProtectedRecord session key
-    either (die . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage) (pure . isJust) present
+    either (daemonFailure . ("accelerator-daemon: " ++) . T.unpack . protectedErrorMessage) (pure . isJust) present
 
 hostAcceleratorSubstrate :: Substrate -> Bool
 hostAcceleratorSubstrate sub =
@@ -3853,14 +3879,14 @@ startWindowsHostAcceleratorDaemon cfg daemonExe pidPath overrides = do
             , hostAcceleratorDaemonPowerShellScript daemonExe pidPath overrides
             ]
     pid <- case result of
-        Left err -> die ("accelerator-daemon: hidden Windows launch failed: " ++ err)
-        Right (ExitFailure n, _, err) -> die ("accelerator-daemon: hidden Windows launch failed (exit " ++ show n ++ "): " ++ err)
+        Left err -> daemonFailure ("accelerator-daemon: hidden Windows launch failed: " ++ err)
+        Right (ExitFailure n, _, err) -> daemonFailure ("accelerator-daemon: hidden Windows launch failed (exit " ++ show n ++ "): " ++ err)
         Right (ExitSuccess, out, _) -> pure (T.unpack (T.strip (T.pack out)))
     unless (not (null pid) && all isDigit pid) $
-        die ("accelerator-daemon: hidden Windows launch returned an invalid pid: " ++ show pid)
+        daemonFailure ("accelerator-daemon: hidden Windows launch returned an invalid pid: " ++ show pid)
     recorded <- readHostAcceleratorDaemonPid pidPath
     unless (recorded == pid) $
-        die ("accelerator-daemon: hidden Windows launch pid disagrees with its lifecycle file: " ++ pid ++ " /= " ++ recorded)
+        daemonFailure ("accelerator-daemon: hidden Windows launch pid disagrees with its lifecycle file: " ++ pid ++ " /= " ++ recorded)
     pure pid
 
 -- | Strictly read the teardown pid so Windows releases the pid-file handle.
@@ -3915,9 +3941,9 @@ stopHostAcceleratorDaemonUnlocked cfg ctx session = do
         StopRelease -> forgetPid
         StopRemovePid -> forgetPid
         StopRefuseDisagreement ->
-            die "accelerator-daemon: pid and lifecycle ownership disagree; refusing ambiguous cleanup"
+            daemonFailure "accelerator-daemon: pid and lifecycle ownership disagree; refusing ambiguous cleanup"
         StopRefuseUnrecorded ->
-            die "accelerator-daemon: a process with the daemon's identity runs but no pid is recorded; refusing lossy cleanup"
+            daemonFailure "accelerator-daemon: a process with the daemon's identity runs but no pid is recorded; refusing lossy cleanup"
         StopScan -> scanUnrecorded
         StopGraceful pid -> stopGracefully pid
         StopProbe pid -> probeIdentity pid
@@ -3927,20 +3953,20 @@ stopHostAcceleratorDaemonUnlocked cfg ctx session = do
         forgetPid = removeIfExists pidPath >> pure True
         scanUnrecorded = do
             running <- hostDaemonIdentityScan cfg daemonExe
-            either die (\found -> settle daemonExe pidPath shutdownPath facts{factUnrecordedRunning = Just found}) running
+            either daemonFailure (\found -> settle daemonExe pidPath shutdownPath facts{factUnrecordedRunning = Just found}) running
         stopGracefully pid = do
             TIO.writeFile shutdownPath "stop\n"
             graceful <- waitForExit pid daemonExe 20
-            either die (\exited -> settle daemonExe pidPath shutdownPath facts{factGracefulExit = Just exited}) graceful
+            either daemonFailure (\exited -> settle daemonExe pidPath shutdownPath facts{factGracefulExit = Just exited}) graceful
         probeIdentity pid = do
             stillOurs <- hostDaemonProcessRunning cfg pid daemonExe
-            either die (\ours -> settle daemonExe pidPath shutdownPath facts{factIdentityOurs = Just ours}) stillOurs
+            either daemonFailure (\ours -> settle daemonExe pidPath shutdownPath facts{factIdentityOurs = Just ours}) stillOurs
         forceStop pid = do
             stopPid pid
             forced <- waitForExit pid daemonExe 20
-            either die (\exited -> settle daemonExe pidPath shutdownPath facts{factForcedExit = Just exited}) forced
+            either daemonFailure (\exited -> settle daemonExe pidPath shutdownPath facts{factForcedExit = Just exited}) forced
         refuseSurvivor pid =
-            die ("accelerator-daemon: pid " ++ pid ++ " remained live after forced stop; preserving pid file")
+            daemonFailure ("accelerator-daemon: pid " ++ pid ++ " remained live after forced stop; preserving pid file")
     waitForExit :: String -> FilePath -> Int -> IO (Either String Bool)
     waitForExit _ _ 0 = pure (Right False)
     waitForExit pid daemonExe attempts = do
@@ -3957,8 +3983,8 @@ stopHostAcceleratorDaemonUnlocked cfg ctx session = do
             putStrLn ("accelerator-daemon: stopping host daemon pid " ++ pid)
             requireStop =<< runTool cfg Kill [pid]
     requireStop (Right (ExitSuccess, _, _)) = pure ()
-    requireStop (Right (ExitFailure n, _, err)) = die ("accelerator-daemon: forced stop failed (exit " ++ show n ++ "): " ++ err)
-    requireStop (Left err) = die ("accelerator-daemon: forced stop failed: " ++ err)
+    requireStop (Right (ExitFailure n, _, err)) = daemonFailure ("accelerator-daemon: forced stop failed (exit " ++ show n ++ "): " ++ err)
+    requireStop (Left err) = daemonFailure ("accelerator-daemon: forced stop failed: " ++ err)
 
 -- | What the daemon's pid file says: absent, present but empty, or one recorded pid.
 data HostDaemonPidFile
@@ -4685,7 +4711,7 @@ assertE2EInVM cfg frame node expectedMessage row durableRoot inNodePath = do
         Right mBackend -> do
             run <- T.take 16 . sha256HexBytes <$> getRandomBytes 24
             let inputs = E2EInputs node expectedMessage row run (maybe NoDaemonLane DaemonLane mBackend)
-            closed <- runExceptT (closeE2E (liftLeaf cfg frame) inputs durableRoot inNodePath)
+            closed <- runExceptT (closeE2E (liftAssertionLeaf cfg frame) inputs durableRoot inNodePath)
             mapM_ (mapM_ (putStrLn . renderReceipt)) closed
             pure (e2eVerdict closed)
 
@@ -5027,7 +5053,7 @@ assertDurableReadback phase cfg frame node durableRoot inNodePath = do
         Left failure -> failWithDiagnostics failure
         Right () -> do
             served <- liftLeaf cfg frame (durableMarkerRead probes)
-            stored <- liftLeaf cfg frame (RawCmd "cat" [durableMarkerFile probes])
+            stored <- liftAssertionLeaf cfg frame (RawCmd "cat" [durableMarkerFile probes])
             case (served, stored) of
                 (Right (ExitSuccess, servedOut, _), Right (ExitSuccess, storedOut, _))
                     | servedOut == durableMarker && storedOut == durableMarker -> pure AssertionPass
@@ -5049,7 +5075,7 @@ assertDurableReadback phase cfg frame node durableRoot inNodePath = do
             Right (ExitFailure code, out, err) -> pure (Left (failedWithExit "write" code (err ++ out)))
             Left err -> pure (Left err)
     failWithDiagnostics failure = do
-        collected <- mapM (\(label, probe) -> fmap ((,) label) (liftLeaf cfg frame probe)) (durableReadbackDiagnostics node durableRoot inNodePath)
+        collected <- mapM (\(label, probe) -> fmap ((,) label) (liftAssertionLeaf cfg frame probe)) (durableReadbackDiagnostics node durableRoot inNodePath)
         let render (label, result) = label ++ ": " ++ either id (\(_, out, err) -> bounded (out ++ err)) result
             diagnostics = unlines (map render collected)
         pure (AssertionFail ("durable-readback: " ++ failure ++ "\n" ++ diagnostics))
@@ -5081,6 +5107,20 @@ durableReadbackProbes phase node durableRoot =
     url = "http://" ++ node ++ ":30080/api/durable/marker"
     curl rest =
         RawCmd "docker" (["run", "--rm", "--network", "kind", "--entrypoint", "curl", demoProjectImage, "--fail", "--silent", "--show-error"] ++ rest)
+
+{- | Run one leaf of an assertion in its frame. A plain @cat@ of one file in the outer host's own frame
+is read by this process, because the interpreter registers no local @cat@ and refuses an unregistered local
+executable before it runs; every other leaf, and every read in a crossed frame, goes through the one
+interpreter unchanged.
+-}
+liftAssertionLeaf :: HostConfig -> LiftContext -> LiftLeaf -> IO (Either String (ExitCode, String, String))
+liftAssertionLeaf cfg frame leaf = case (liftLayers frame, leaf) of
+    ([], RawCmd "cat" [path]) -> do
+        read' <- tryIOError (readFile' path)
+        pure $ case read' of
+            Right contents -> Right (ExitSuccess, contents, "")
+            Left failure -> Right (ExitFailure 1, "", displayException failure)
+    _ -> liftLeaf cfg frame leaf
 
 -- | Best-effort diagnostics for a failed readback, one labelled argument vector each.
 durableReadbackDiagnostics :: String -> FilePath -> FilePath -> [(String, LiftLeaf)]
@@ -5676,10 +5716,7 @@ captureInVMStdout cfg provider argv =
                 Right (ExitFailure n, _, err) -> Left ("exit " ++ show n ++ ": " ++ err)
                 Left err -> Left err
 
-{- | Run a list of pure host effects, dying on the first failure (the launch /
-staging path). The two wall effects acquire and release the current user's one
-global @.wslconfig@ through the identity-owning host-wall backend.
--}
+-- | Run a list of staging effects, stopping on the first failure.
 runEffects :: HostConfig -> [HostEffect] -> IO ()
 runEffects cfg effects =
     interpretHostEffects demoEffectEnvironment FailFast cfg effects >>= dieOnEffectFailure
@@ -5691,20 +5728,15 @@ runEffectsBestEffort :: HostConfig -> String -> [HostEffect] -> IO ()
 runEffectsBestEffort cfg intent effects =
     interpretHostEffects demoEffectEnvironment (BestEffort intent) cfg effects >>= dieOnEffectFailure
 
-{- | The two seams the library's one effect interpreter cannot supply for itself.
-
-The wall is acquired under the /demo's/ ownership identity, which no library
-knows, and the transcript of a run belongs to whoever is reporting it. Every
-other decision — how a tool is resolved, how a command is launched, and how a
-failure is judged — is the interpreter's, once (§ KK).
--}
 demoEffectEnvironment :: EffectEnvironment
 demoEffectEnvironment =
     EffectEnvironment
-        { effectAcquireGlobalWall = acquireDemoWslWall
-        , effectReleaseGlobalWall = releaseDemoWslWall
+        { effectAcquireGlobalWall = refuseUnpreparedWall
+        , effectReleaseGlobalWall = refuseUnpreparedWall
         , effectEcho = putStr
         }
+  where
+    refuseUnpreparedWall _ = throwIO (LifecycleFailure "the WSL2 wall requires an exact prepared provider operation")
 
 {- | A failed host-effect list surfaces a structured 'LifecycleFailure' carrying
 its captured output (§ CC) rather than a message-less @die@: the common
@@ -5712,72 +5744,6 @@ interpreter carries the structured cause to the harness report card.
 -}
 dieOnEffectFailure :: Either EffectFailure () -> IO ()
 dieOnEffectFailure = either (throwIO . LifecycleFailure . renderEffectFailure) pure
-
-{- | The demo's identity for the one per-user global WSL2 wall.
-
-The owner is the project, not the VM: the @.wslconfig@ is a single global file
-shared by every distro, so two concurrent declarations must conflict rather than
-overwrite one another.  The specification identity binds this owner to the exact
-managed body, so @project down@ can only release the wall it applied.
--}
-demoWallRequest :: [String] -> IO CurrentUserWallRequest
-demoWallRequest body =
-    case mkCurrentUserWallRequest
-        (BSC.pack demoProject)
-        "hostbootstrap-demo:wsl2-global-wall"
-        "hostbootstrap-demo:wsl2-global-wall:reservation"
-        "hostbootstrap-demo:wsl2-global-wall:receipt"
-        (map BSC.pack body) of
-        Left err ->
-            throwIO
-                ( LifecycleFailure
-                    ("the global WSL2 wall declaration was refused: " ++ show err)
-                )
-        Right request -> pure request
-
-{- | Acquire the global @.wslconfig@ wall. The backend journals the exact
-original bytes (or their absence) before its first mutation, so a later release
-restores the operator's file from a durable origin record rather than from a
-backup copy whose mere existence used to stand in for ownership.
--}
-acquireDemoWslWall :: [String] -> IO ()
-acquireDemoWslWall body = do
-    request <- demoWallRequest body
-    outcome <- applyCurrentUserGlobalWall request
-    case outcome of
-        Left err ->
-            throwIO
-                ( LifecycleFailure
-                    ("vm up: the global WSL2 wall was not acquired: " ++ show err)
-                )
-        Right applied -> putStrLn (acquiredWallMessage applied)
-
-acquiredWallMessage :: AppliedWslConfigFile -> String
-acquiredWallMessage applied =
-    "vm up: acquired the global WSL2 wall (fence "
-        ++ show (persistedFenceValue (appliedWslConfigRecord applied))
-        ++ ")"
-
-{- | Release the global @.wslconfig@ wall and restore the exact origin. A wall
-this owner never held is reported and skipped; every other refusal — including a
-foreign replacement of the managed file — propagates, because silently leaving
-the shared utility VM cordoned is precisely the failure @project down@ exists to
-prevent.
--}
-releaseDemoWslWall :: [String] -> IO ()
-releaseDemoWslWall body = do
-    request <- demoWallRequest body
-    outcome <- restoreCurrentUserGlobalWall request
-    case outcome of
-        Right () ->
-            putStrLn "project down: released the global WSL2 wall and restored the original .wslconfig"
-        Left HostWallNoActiveRecord ->
-            putStrLn "project down: no global WSL2 wall was held by this project"
-        Left err ->
-            throwIO
-                ( LifecycleFailure
-                    ("project down: the global WSL2 wall was not released: " ++ show err)
-                )
 
 -- | Probe whether the provider frame exists; direct host is structurally present.
 substrateExists :: HostConfig -> SubstrateProvider -> IO Bool
@@ -5811,56 +5777,16 @@ two-second attempts (the substrate-generic peer of the former per-provider
 @waitVMAgent@ / @waitLimaVM@ / @waitWsl2VM@).
 -}
 substrateWait :: HostConfig -> SubstrateProvider -> IO (ObservedReady VMReady)
-substrateWait cfg sp = do
-    outcome <- awaitObservedReady vmBootPoll label probe cfg
-    either (const (die (label ++ " did not become ready"))) pure outcome
+substrateWait cfg sp = awaitDemoReadiness vmBootPoll label probe cfg
   where
     label = "vm up: " ++ providerVmId sp
     probe = foldWaitProbe (\_ -> pure (ProbeReady ())) exitZeroProbe (providerWaitProbe sp)
 
-{- | Keep only the WALL effects of a launch effect list (the WSL2 @.wslconfig@
-acquire/release) — used to re-apply the cordon on the idempotent reconcile path
-without re-running the one-time @wsl --shutdown@/@--install@ tool effects. The
-wall's own apply is idempotent: a second acquisition of the same owner and body
-resumes the existing journalled receipt instead of taking a new one.
--}
-wallEffectsOnly :: [HostEffect] -> [HostEffect]
-wallEffectsOnly = filter isWallEffect
-
-isWallEffect :: HostEffect -> Bool
-isWallEffect (ApplyGlobalWslWall _) = True
-isWallEffect (ReleaseGlobalWslWall _) = True
-isWallEffect (RunHostCommand _) = False
-isWallEffect (RunDirectHost _) = False
-
-{- | The steps that bring an existing provider frame to started, in order: the
-wall effects first, then the cordon reconcile (@Left ()@, present only where the
-provider declares one), then the start effects. Reachability and @project up@'s
-existing-instance path read the one order, so a destroy descent after
-@project down@ runs inside the project's cordon exactly as a re-run does.
--}
-existingFrameSteps :: [HostEffect] -> RebootReadyPlan -> [Either () HostEffect]
-existingFrameSteps wall reboot =
-    map Right wall
-        ++ [Left () | isJust (rebootCordonReconcile reboot)]
-        ++ map Right (rebootStartEffects reboot)
-
--- | Plan the steps that reopen the existing frame, planning the wall only where a cordon exists.
-demoProviderReachSteps :: SubstrateProvider -> Context.ResourceEnvelope -> Either String [Either () HostEffect]
-demoProviderReachSteps provider envelope = do
-    reboot <- first show (planProviderRebootReady provider)
-    wall <- case rebootCordonReconcile reboot of
-        Nothing -> Right []
-        Just _ -> wallEffectsOnly . provisionEffects <$> first show (planProviderProvision provider envelope Nothing)
-    pure (existingFrameSteps wall reboot)
-
--- | Run the steps of 'existingFrameSteps': wall effects are fatal, start effects are best-effort under the intent.
-runExistingFrameSteps :: HostConfig -> SubstrateProvider -> String -> [Either () HostEffect] -> IO ()
-runExistingFrameSteps cfg provider intent = mapM_ $ \step -> case step of
-    Left () -> applyReconcileCordon cfg provider
-    Right effect
-        | isWallEffect effect -> runEffects cfg [effect]
-        | otherwise -> runEffectsBestEffort cfg intent [effect]
+-- | Reopen Lima through its start plan. WSL2 uses prepared root reachability.
+demoProviderReachSteps :: SubstrateProvider -> Either String [HostEffect]
+demoProviderReachSteps provider
+    | providerKind provider == ProviderLima = rebootStartEffects <$> first show (planProviderRebootReady provider)
+    | otherwise = Left "provider reverse: only Lima uses the demo's local reachability path"
 
 {- | The stop outcome once the post-stop running probe has been read: a frame
 that still runs is not released.
@@ -5874,20 +5800,12 @@ demoProviderStopOutcome name stillRunning
 limaListReportsRunning :: String -> Bool
 limaListReportsRunning = any (isInfixOf "\"status\":\"Running\"" . filter (not . isSpace)) . lines
 
--- | Observe whether the provider frame runs now: WSL2's running-member probe, Lima's instance status.
-providerFrameRunning :: HostConfig -> SubstrateProvider -> IO (Either String Bool)
-providerFrameRunning cfg provider = do
-    reboot <- either (die . show) pure (planProviderRebootReady provider)
-    case rebootCordonReconcile reboot of
-        Just (probe, _) ->
-            foldExistsProbe
-                (pure (Right False))
-                (\tool args membership -> runningVerdict (\out -> providerVmId provider `elem` membersOf membership out) <$> runTool cfg tool args)
-                probe
-        Nothing -> runningVerdict limaListReportsRunning <$> runTool cfg Lima (statusVMArgs (vmhLima demoVMHandles))
+-- | Observe the Lima instance after the requested stop.
+providerFrameRunning :: HostConfig -> IO (Either String Bool)
+providerFrameRunning cfg = runningVerdict <$> runTool cfg Lima (statusVMArgs (vmhLima demoVMHandles))
   where
-    runningVerdict reportsRunning r = case r of
-        Right (ExitSuccess, out, _) -> Right (reportsRunning out)
+    runningVerdict r = case r of
+        Right (ExitSuccess, out, _) -> Right (limaListReportsRunning out)
         Right (ExitFailure n, _, err) -> Left ("provider running probe failed (exit " ++ show n ++ "): " ++ err)
         Left err -> Left ("provider running probe failed: " ++ err)
 
@@ -5953,14 +5871,10 @@ dockerInfoArgs = ["docker", "info"]
 waitDockerReady :: HostConfig -> SubstrateProvider -> IO ()
 waitDockerReady cfg provider =
     case demoGuestArgv provider dockerInfoArgs of
-        Left refusal -> die ("waitDockerReady: guest Docker readiness is unsupported: " ++ show refusal)
+        Left refusal -> throwIO (LifecycleFailure ("waitDockerReady: guest Docker readiness is unsupported: " ++ show refusal))
         Right (tool, args) -> do
             let label = "pristine-bootstrap: docker daemon in " ++ providerVmId provider
-            outcome <- awaitObservedReady dockerPoll label (exitZeroProbe tool args) cfg
-            either
-                (const (die (label ++ " did not become ready")))
-                (const (pure ()))
-                outcome
+            _ <- awaitDemoReadiness dockerPoll label (exitZeroProbe tool args) cfg
             putStrLn ("pristine-bootstrap: docker daemon ready in " ++ providerVmId provider)
 
 {- | The operands of build #3's @docker build@, after the verb: the base arguments
@@ -6296,10 +6210,8 @@ runVmUp root declared stepCfg execution =
         projectRoot <- maybe (die "VM provider plan: canonical root is absent") pure root
         expected <- either (die . ("VM provider plan: " ++)) pure (admitDemoVmProviderDescription projectCfg (providerLiftContext sp) projectRoot declared)
         scope <- stepScopeProjection projectCfg execution
-        hostDurableRoot <- requireHostDurableRoot scope projectRoot >>= either die pure
+        _ <- requireHostDurableRoot scope projectRoot >>= either die pure
         let lifecycleResources = resources projectCfg
-            envelope = envelopeOfResources lifecycleResources
-        durableShare <- either (die . show) pure (planProviderShare sp hostDurableRoot)
         preflightDemoLifecycleHost cfg lifecycleResources
         -- Idempotent reconcile-to-running (§ Y): if the VM already exists, ensure it
         -- is started rather than re-creating it (a create on an existing instance
@@ -6310,14 +6222,7 @@ runVmUp root declared stepCfg execution =
                 refusePreexistingLimaVm cfg sp scope
                 runExactVmProvider expected projectCfg cfg execution sp
             ProviderWsl2 -> do
-                exists <- substrateExists cfg sp
-                launch <- either (die . show) pure (planProviderProvision sp envelope (Just durableShare))
-                unless exists discloseWslShutdown
-                if exists
-                    then reopenWsl2Frame cfg sp launch
-                    else do
-                        runEffects cfg (wallEffectsOnly (provisionEffects launch))
-                        runOrDie cfg Wsl wslShutdownArgs
+                discloseWslShutdown
                 runExactVmProvider expected projectCfg cfg execution sp
             ProviderDirectHost -> die "VM provider plan: Direct has no VM to provision"
         putStrLn ("vm up: " ++ providerVmId sp ++ " is up")
@@ -6333,14 +6238,6 @@ runVmUp root declared stepCfg execution =
                             )
                         )
             Nothing -> pure ()
-    reopenWsl2Frame cfg sp launch = do
-        reboot <- either (die . show) pure (planProviderRebootReady sp)
-        runExistingFrameSteps
-            cfg
-            sp
-            ("vm up: reopening " ++ providerVmId sp)
-            (existingFrameSteps (wallEffectsOnly (provisionEffects launch)) reboot{rebootStartEffects = []})
-
 runCopySource :: Maybe FilePath -> Maybe Step.ShareProbeDescription -> Maybe Step.AliasProbeDescription -> ProjectConfig configScope -> StepExecution scope planId -> IO ()
 runCopySource root declared declaredAlias stepCfg execution =
     demoConfigContext stepCfg Context.HostOrchestratorCommand [Context.HostTools] (\projectCfg _ctx -> copySource projectCfg)
@@ -6497,7 +6394,8 @@ runExactVmShare projectCfg cfg execution durableShare = do
                                                         aliasResult <- discoverAction
                                                         case aliasResult of
                                                             Left providerFailure -> failLifecycle (show providerFailure)
-                                                            Right _settledAlias -> carryAndRegisterShare managedShare
+                                                            Right (Left aliasFailure) -> pure (Left aliasFailure)
+                                                            Right (Right _settledAlias) -> carryAndRegisterShare managedShare
                                             reconcileOnBoundProvider managedShare shareDependency bound =
                                                 discoverProvider managedProvider sp bound $ \capability ->
                                                     case discoverStrongAliasBackend cfg self capability of
@@ -6580,27 +6478,51 @@ runExactVmProvider description projectCfg cfg execution provider = do
     gate <- stepExecutionPreparedGate execution >>= maybe (die "VM provider reconcile: the exact producer gate is absent") pure
     scope <- stepScopeProjection projectCfg execution
     let scopeCommitment = demoScopeCommitment scope
+        kind = providerKind provider
+        operation = stepExecutionOperationKey execution
     (backendSpec, adapterVersion) <- either die pure (demoVmBackendSpec description cfg provider)
     putStrLn ("vm up: reconciling " ++ providerVmId provider ++ " through the exact provider settlement")
     discovered <- discoverStrongProviderBackend cfg backendSpec $ \backend ->
-        let binding = providerBackendBinding backend
-            admitted =
-                withNodeResourceOfKind execution ProviderResourceKind (stepExecutionOperationKey execution) $ \planned ->
-                    withNodeObservedResource execution planned providerFamilyGeneration (preparedGateJournalVersion gate) $ \observed ->
-                        withPreparedProviderProvision execution binding planned observed gate $ \preparedProvision ->
-                            let provision = runProviderProvisionCall backend preparedProvision
-                                settle provisionCall = either (pure . Left) reached (settleProviderProvision Nothing preparedProvision provisionCall)
-                                reached settlement = withProviderProvisionSettlement settlement ready (\_ _ _ _ -> die "VM provider reconcile: the VM remains foreign")
-                                ready managed _ =
-                                    withPreparedProviderReadinessSuccessor
-                                        execution
-                                        planned
-                                        managed
-                                        adapterVersion
-                                        (runDemoProviderReadiness backend execution scopeCommitment adapterVersion "runtime://provider/demo-vm-readiness")
-                             in provision >>= settle
-         in either (pure . Left) id (join (join admitted))
+        let admitted = withNodeResourceOfKind execution ProviderResourceKind operation $ \planned ->
+                runDemoVmProviderNode execution backend gate kind scopeCommitment adapterVersion planned
+         in either (pure . Left) id (join admitted)
     either (die . show) (either (die . show) pure) discovered
+
+runDemoVmProviderNode ::
+    StepExecution scope planId ->
+    StrongProviderBackend backendId ->
+    PreparedGate ->
+    ProviderKind ->
+    T.Text ->
+    T.Text ->
+    PlannedResource scope planId providerId Reconcile.ProviderResource frame ->
+    Either ReconcileError (IO (Either ReconcileError ()))
+runDemoVmProviderNode execution backend gate kind scopeCommitment adapterVersion planned = do
+    let version = preparedGateJournalVersion gate
+        binding = providerBackendBinding backend
+    observed <- withNodeObservedResource execution planned providerFamilyGeneration version id
+    withPreparedProviderProvision execution binding planned observed gate $ \preparedProvision -> do
+        provision <- runDemoVmProvision kind backend preparedProvision
+        case provision >>= settleProviderProvision Nothing preparedProvision of
+            Left failure -> pure (Left failure)
+            Right settlement -> withProviderProvisionSettlement settlement ready refuseForeign
+  where
+    ready managed _ =
+        withPreparedProviderReadinessSuccessor
+            execution
+            planned
+            managed
+            adapterVersion
+            (runDemoProviderReadiness backend execution scopeCommitment adapterVersion "runtime://provider/demo-vm-readiness")
+    refuseForeign _ _ _ _ = die "VM provider reconcile: the VM remains foreign"
+
+runDemoVmProvision ::
+    ProviderKind ->
+    StrongProviderBackend backendId ->
+    PreparedProviderProvision scope planId backendId providerId operationKey callDigest attempt journalVersion ->
+    IO (Either ReconcileError (ProviderProvisionCallResult scope planId backendId providerId operationKey callDigest attempt journalVersion))
+runDemoVmProvision ProviderWsl2 backend prepared = runWsl2ProviderProvisionCall backend prepared
+runDemoVmProvision _ backend prepared = Right <$> runProviderProvisionCall backend prepared
 
 runDemoProviderReadiness ::
     StrongProviderBackend backendId ->
@@ -6643,41 +6565,6 @@ preflightDemoLifecycleHost cfg lifecycleResources = do
     either refuse pure (resolvedCapacity >>= preflightHostBudget (envelopeOfResources preflightResources))
   where
     refuse = throwIO . SafetyRefusal
-
-{- | Apply a substrate's reconcile-time cordon whose global file only takes effect
-on a VM restart. No-op for Lima/Incus (their reconcile plan has no cordon: it
-is baked into the VM at create and they never idle-stop). For WSL2: probe the
-distro's running state; a RUNNING distro already booted with the cordon live, so
-leave the live stack untouched (skip the global side-effect); a STOPPED distro is
-safe to restart, so run the disclosed @wsl --shutdown@ — the subsequent
-'substrateWait' then cold-boots the utility VM, which re-reads the merged
-@[general] instanceIdleTimeout=21600000@ (the key that keeps the distro instance alive) +
-@[wsl2] vmIdleTimeout=21600000@. This is what makes an idempotent @project up@ reconcile of a
-crashed-run distro survive the idle-stop instead of losing the kind cluster.
--}
-applyReconcileCordon :: HostConfig -> SubstrateProvider -> IO ()
-applyReconcileCordon cfg sp = do
-    reboot <- either (die . show) pure (planProviderRebootReady sp)
-    case rebootCordonReconcile reboot of
-        Nothing -> pure ()
-        Just (probe, whenStopped) ->
-            foldExistsProbe
-                (throwIO (LifecycleFailure "vm up: direct host unexpectedly requested VM cordon reconciliation"))
-                (cordonWhenStopped whenStopped)
-                probe
-  where
-    cordonWhenStopped whenStopped tool args membership = do
-        r <- runTool cfg tool args
-        running <- case r of
-            Right (ExitSuccess, out, _) -> pure (providerVmId sp `elem` membersOf membership out)
-            Right (ExitFailure n, _, err) -> die ("vm up: reconcile-state probe failed (exit " ++ show n ++ "): " ++ err)
-            Left err -> die ("vm up: reconcile-state probe failed: " ++ err)
-        if running
-            then putStrLn ("vm up: " ++ providerVmId sp ++ " is already running; its cordon is live — skipping the global `wsl --shutdown`")
-            else do
-                discloseWslShutdown
-                putStrLn ("vm up: " ++ providerVmId sp ++ " is stopped; applying the .wslconfig cordon via `wsl --shutdown` so the utility VM re-reads it on the next boot")
-                runEffects cfg whenStopped
 
 requireDemoLifecycleResources :: Resources -> Either String ()
 requireDemoLifecycleResources actualResources = do
@@ -7783,23 +7670,17 @@ demoProviderReverse projectCfg cfg action = do
             else pure (Right ())
     either pure (const (reversePresent provider)) admission
   where
-    reversePresent provider = do
-        let name = providerVmId provider
-            -- Teardown consumes the same envelope the launch did, because a
-            -- substrate whose wall is global must release exactly the wall
-            -- it applied rather than any same-shaped one.
-            envelope = envelopeOfResources (resources projectCfg)
-        if providerKind provider == ProviderIncus
-            then withAuthoredHostDurableRoot projectCfg (reverseIncus name)
-            else case action of
-                DeleteFrame -> deleteProvider provider name envelope
-                -- The reachability step opens a frame a `down` stopped, so it is the
-                -- one action here that must not fall through to the stop branch: a
-                -- provider asked to become reachable and stopped instead leaves the
-                -- destroy that follows unwinding nothing, which is the shape the
-                -- worked demo's live gate caught on the Incus lane.
-                ReachFrame -> reachProvider provider name envelope
-                _ -> stopProvider provider name envelope
+    reversePresent provider = case providerKind provider of
+        ProviderIncus -> withAuthoredHostDurableRoot projectCfg (reverseIncus name)
+        ProviderLima -> case action of
+            DeleteFrame -> deleteProvider provider name envelope
+            ReachFrame -> reachProvider provider name
+            _ -> stopProvider provider name envelope
+        ProviderWsl2 -> pure (Step.TeardownFailed "provider reverse: WSL2 requires the prepared root provider route")
+        ProviderDirectHost -> pure (Step.TeardownFailed "provider reverse: Direct has no VM")
+      where
+        name = providerVmId provider
+        envelope = envelopeOfResources (resources projectCfg)
     reverseIncus name durableRoot = do
         let configured = resources projectCfg
             IncusVM instanceName image = demoVM
@@ -7843,19 +7724,10 @@ demoProviderReverse projectCfg cfg action = do
                 if remaining
                     then Step.TeardownFailed ("managed VM still exists after deletion: " ++ name)
                     else Step.TeardownReleased
-    reachProvider provider name envelope = case demoProviderReachSteps provider envelope of
+    reachProvider provider name = case demoProviderReachSteps provider of
         Left err -> pure (Step.TeardownFailed err)
         Right steps -> do
-            -- On WSL2 the wall is re-acquired and the cordon applied
-            -- before the distribution starts, as a re-run of `project up`
-            -- does, so this descent runs inside the project's cordon.
-            runExistingFrameSteps
-                cfg
-                provider
-                ("project destroy: starting " ++ name ++ " so its retained children can be reached")
-                steps
-            -- The same readiness probe the forward path waits on; it
-            -- refuses rather than returning a guest that does not answer.
+            runEffectsBestEffort cfg ("project destroy: starting " ++ name ++ " so its retained children can be reached") steps
             _ <- substrateWait cfg provider
             pure Step.TeardownReleased
     stopProvider provider name envelope = case planProviderStop provider envelope of
@@ -7864,7 +7736,7 @@ demoProviderReverse projectCfg cfg action = do
             runEffectsBestEffort cfg ("project down: stopping " ++ name) effs
             -- A stop is observed, not assumed: a frame that still runs
             -- is not released.
-            running <- providerFrameRunning cfg provider
+            running <- providerFrameRunning cfg
             pure (either Step.TeardownFailed (demoProviderStopOutcome name) running)
 
 directDataRootAnnounce :: StepExecution scope planId -> IO ()

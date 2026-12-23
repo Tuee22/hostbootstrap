@@ -197,6 +197,7 @@ import System.Directory
     )
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (<.>), (</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -805,7 +806,7 @@ dataInvariantCases =
             writeFile marker "durable-content"
             second <- ensureDurableDataPath root
             second @?= first
-            readFile marker >>= (@?= "durable-content")
+            readFile' marker >>= (@?= "durable-content")
     , testCase "down removes nothing on disk and preserves .data" $ do
         (remove, preserve) <- either (assertFailure . show) pure (teardown Down prod)
         remove @?= []

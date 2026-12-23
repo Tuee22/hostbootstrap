@@ -25,6 +25,9 @@ inputs:
   - quality/provider-frame/hostbootstrap-provider-frame-proof.cabal
   - quality/provider-frame/test
 fragments:
+  - path: core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs
+    start: "-- | Replace ordinary metadata at the version the owner has just validated."
+    end: "{- | Read the record under this key back, decoded, in the owner's own error sum."
   - path: core/hostbootstrap-core/hostbootstrap-core.cabal
     start: "library lifecycle-dependency-internal"
     end: "library reverse-root-intent-internal"

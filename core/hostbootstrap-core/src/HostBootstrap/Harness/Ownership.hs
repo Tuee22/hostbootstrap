@@ -332,8 +332,9 @@ projectRecoveredResourceExecutor project store =
                 dispatch <- case (recoveredRequestAdapter request, recoveredRequestRevision request, recoveredRequestOperation request) of
                     ("core-managed", 1, "core:deploy-kind") -> pure $ \gate frame previous ->
                         runRecoveredKindDelete host installed profile snapshot frame gate previous
-                    ("project-managed", 1, "core:deploy-vm") -> pure $ \gate frame previous ->
-                        fmap (either (Left . Text.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate previous)
+                    (adapter, 1, "core:deploy-vm")
+                        | adapter `elem` ["project-managed", "step-declared"] -> pure $ \gate frame previous ->
+                            fmap (either (Left . Text.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate previous)
                     _ -> throwE ("the installed root release adapter is unavailable for " <> recoveredRequestOperation request)
                 observed <- ExceptT (runLocalRecoveredRootReleaseKernel store context request dispatch)
                 ExceptT (acknowledge (recoveredRequestRecordKey request) observed)

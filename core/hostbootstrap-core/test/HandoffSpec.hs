@@ -173,7 +173,7 @@ import System.Directory (createDirectory, createFileLink, doesPathExist, listDir
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeDirectory, (<.>), (</>))
-import System.IO (Handle, hClose, hFlush, hGetContents, hIsClosed, hSetBinaryMode, stderr, stdin, stdout)
+import System.IO (Handle, hClose, hFlush, hGetContents, hIsClosed, hSetBinaryMode, readFile', stderr, stdin, stdout)
 import System.IO.Error (ioeGetErrorString, ioeGetErrorType, isDoesNotExistError, isPermissionError)
 import System.IO.Temp (withSystemTempDirectory, withTempDirectory)
 import System.IO.Unsafe (unsafePerformIO)
@@ -732,7 +732,7 @@ frameCrossingTests =
                 other -> assertFailure ("expected the frame's malformed-input refusal, got " <> show other)
     , testCase "the argument vector is read once, by the classifier, before the parser" $
         withHandoffPackageRoot $ \packageRoot -> do
-            cliSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.CLI")
+            cliSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.CLI")
             SourceGuard.countHaskellIdentifier "getArgs" cliSource @?= 2
             SourceGuard.countHaskellIdentifier "classifyFrameChild" cliSource @?= 2
             SourceGuard.countHaskellIdentifier "runFrameChildEntry" cliSource @?= 2
@@ -759,7 +759,7 @@ frameCrossingTests =
                         , "Nothing -> runCommandLine progName allCommands"
                         ]
                     )
-            parserSource <- readFile =<< handoffModulePath packageRoot "HostBootstrap.CLI.CommandLine"
+            parserSource <- readFile' =<< handoffModulePath packageRoot "HostBootstrap.CLI.CommandLine"
             parserDefinition <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runCommandLine" parserSource)
             parserDefinition
                 @?= SourceGuard.haskellTokens
@@ -768,7 +768,7 @@ frameCrossingTests =
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier cliSource @?= 0)
                 ["getProgName", "lookupEnv", "getEnvironment", "withArgs"]
             transactionSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction")
             forM_ ["timeout", "launchMicros", "CPP"] $ \identifier ->
                 SourceGuard.countHaskellIdentifier identifier transactionSource @?= 0
             traverse_
@@ -1352,9 +1352,9 @@ framingTests =
         readIORef finished >>= assertBool "the relayed read was abandoned by the deadline"
     , testCase "provider reprobe uses the admitted duplex, keyless relay, and Process bracket only" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relay <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            receiver <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            process <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
+            relay <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            receiver <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            process <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
             let routed = normalizeWhitespace relay
                 client = normalizeWhitespace receiver
                 installed = normalizeWhitespace process
@@ -3212,7 +3212,7 @@ protocolTests =
     , testCase "sibling cleanup preserves completed publication and asynchronous cancellation" $
         withHandoffPackageRoot $ \packageRoot -> do
             path <- handoffModulePath packageRoot "HostBootstrap.Config.Schema"
-            source <- readFile path
+            source <- readFile' path
             actual <- either assertFailure pure (SourceGuard.haskellDefinitionClauseTokens "createSiblingConfig" source)
             clause <- case actual of
                 [tokens] -> pure (unwords tokens)
@@ -4893,9 +4893,9 @@ lifecycleCompletionWireTests =
     , testCase "codec ownership remains public, effect-free, and one-way" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            teardownSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            teardownSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             lifecycleSection <-
                 requiredSourceSection
                     "the lifecycle codec section"
@@ -5239,8 +5239,8 @@ lifecycleAcknowledgementSubstrateTests =
     , testCase "placement: the durable lifecycle row source keeps its exact, transcript-bound, convergent, callback-safe shape (behaviour: the store-backed row cases)" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             durableSource <-
                 requiredSourceSection
                     "durable lifecycle acknowledgement substrate"
@@ -5620,10 +5620,10 @@ lifecycleAcknowledgementSubstrateTests =
     , testCase "protocol tags and one-outstanding-response state are closed, exact, redacted, and private" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             (protocolSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             durableSource <-
                 requiredSourceSection
                     "durable lifecycle acknowledgement attribution"
@@ -5887,11 +5887,11 @@ lifecycleAcknowledgementSubstrateTests =
     , testCase "Relay retains the frozen caller-free canonical routed-ack transport" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            protocolSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            protocolSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             brokerLinkSource <-
                 requiredSourceSection
                     "the routed BrokerLink field"
@@ -6221,11 +6221,11 @@ lifecycleAcknowledgementSubstrateTests =
     , testCase "Relay owns terminal persistence and complete serve without a child-store receipt" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            protocolSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            protocolSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             ordinaryOfferSource <-
                 requiredSourceSection
                     "the complete ordinary offer"
@@ -6635,7 +6635,7 @@ sealedFacadeTests :: [TestTree]
 sealedFacadeTests =
     [ testCase "handoff implementation has one private owner and selected test imports" $
         withHandoffPackageRoot $ \packageRoot -> do
-            description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             main <- maybe (assertFailure "the main library stanza is absent") pure (mainLibraryStanza description)
             implementation <-
                 maybe (assertFailure "the handoff implementation stanza is absent") pure $
@@ -6731,8 +6731,8 @@ sealedFacadeTests =
             SourceGuard.fieldValues "hs-source-dirs" testsSource @?= ["test"]
     , testCase "Cabal exposes only the handoff facade and selects the private test owners" $
         withHandoffPackageRoot $ \packageRoot -> do
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
-            specSource <- readFile (packageRoot </> "test" </> "Spec.hs")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
+            specSource <- readFile' (packageRoot </> "test" </> "Spec.hs")
             testSources <- readHaskellSources (packageRoot </> "test")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -7060,17 +7060,17 @@ sealedFacadeTests =
     , testCase "rooted payload ownership is neutral, nominal, hidden, acyclic, and exactly attributed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             rootedPayloadSource <-
                 requiredSourceSection
                     "historical rooted payload codec"
                     "-- | One root-signed complete-payload and child-config identity."
                     "-- Rooted lifecycle request"
                     rootedSource
-            handoffSpecSource <- readFile (packageRoot </> "test" </> "HandoffSpec.hs")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSpecSource <- readFile' (packageRoot </> "test" </> "HandoffSpec.hs")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             rootedFacade <-
                 requiredSourceSection
                     "rooted payload facade"
@@ -7453,7 +7453,7 @@ sealedFacadeTests =
     , testCase "rooted lifecycle requests have one opaque closed six-variant shape and fold" $
         withHandoffPackageRoot $ \packageRoot -> do
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             rootedExports <-
                 maybe
                     (assertFailure "HostBootstrap.Handoff.Rooted has no explicit export list")
@@ -7536,7 +7536,7 @@ sealedFacadeTests =
     , testCase "rooted lifecycle request framing is exact, bounded, canonical, and variant-closed" $
         withHandoffPackageRoot $ \packageRoot -> do
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             assertFragmentsInOrder
                 "the codec fixes one domain/version and the 7 MiB, 6 MiB, text, path, and nonce limits"
                 [ "rootedLifecycleDomain = \"hostbootstrap/rooted-lifecycle-request\""
@@ -7642,10 +7642,10 @@ sealedFacadeTests =
             (handoffSource, _) <-
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             (protocolSource, _) <-
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             cabalRows <- handoffPackageRows cabalSource
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -7762,9 +7762,9 @@ sealedFacadeTests =
                 protocolSource
     , testCase "rooted lifecycle responses have one opaque seven-variant shape, seven unsigned builders, and one signature-attaching fold" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             rootedExports <-
                 maybe
                     (assertFailure "HostBootstrap.Handoff.Rooted has no explicit export list")
@@ -8021,7 +8021,7 @@ sealedFacadeTests =
     , testCase "rooted lifecycle response framing is exact nine-or-eleven-field, bounded, canonical, and prepared-body closed" $
         withHandoffPackageRoot $ \packageRoot -> do
             rootedSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             assertFragmentsInOrder
                 "the response fixes its own domain, the canonical version, and every scalar, body, signature, and total limit"
                 [ "rootedLifecycleWireLimit = 7 * 1024 * 1024"
@@ -8152,7 +8152,7 @@ sealedFacadeTests =
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             (protocolSource, _) <-
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             cabalRows <- handoffPackageRows cabalSource
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -9187,7 +9187,7 @@ sealedFacadeTests =
             (internalSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Internal")
             (rootedSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Rooted")
             (protocolSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             responseFacade <-
                 requiredSourceSection
                     "rooted lifecycle response facade"
@@ -9429,9 +9429,9 @@ sealedFacadeTests =
             cabalRows @?= frozenHandoffPackageRows
     , testCase "rooted relay envelopes are bounded before splitting and match exact authenticated paths" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
             envelopeSource <-
                 requiredSourceSection
                     "rooted requester envelope"
@@ -9489,7 +9489,7 @@ sealedFacadeTests =
                 envelopeSource
     , testCase "rooted relay alternates one typed singleton exchange and preserves both refusal forms" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             brokerFieldSource <-
                 requiredSourceSection
                     "rooted BrokerLink raw field"
@@ -9617,7 +9617,7 @@ sealedFacadeTests =
             (handoffSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             (handoffInternalSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Internal")
             recoverySourceDigest <- (frozenSourceDigest =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Recovery")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             rootedTransport <-
                 requiredSourceSection
                     "rooted transport-only Relay increment"
@@ -9758,10 +9758,10 @@ sealedFacadeTests =
     , testCase "recovery child package ownership is bounded, hidden, additive, and exactly attributed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             recoverySource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Recovery")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Recovery")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             recoveryFacade <-
                 requiredSourceSection
                     "recovery child package facade"
@@ -9967,8 +9967,8 @@ sealedFacadeTests =
     , testCase "authenticated root scope remains nominal, scope-only, and exactly attributed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             scopeSection <-
                 requiredSourceSection
                     "authenticated root scope"
@@ -10129,13 +10129,13 @@ sealedFacadeTests =
     , testCase "recoverable edge registration is token-gated, durable, and Relay-owned" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             internalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Internal")
             relaySource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             teardownInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
             kernelSource <-
                 requiredSourceSection
                     "recoverable admitted edge kernel"
@@ -10498,7 +10498,7 @@ sealedFacadeTests =
                 , "readExact"
                 , "readToken"
                 ]
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
             length (filter (== "HostBootstrap.Handoff") exposed) @?= 1
@@ -10519,13 +10519,13 @@ sealedFacadeTests =
     , testCase "reverse descent attachment is ordered, durable, replayable, and closed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             protocolSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            teardownSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
+            teardownSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown")
             teardownInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
             brokerLinkSource <-
                 requiredSourceSection
                     "the split BrokerLink open boundary"
@@ -10978,7 +10978,7 @@ sealedFacadeTests =
                 , "reverseDescentOffer"
                 , "reverseDescentToken"
                 ]
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
             length (filter (== "HostBootstrap.Handoff.Relay") private) @?= 1
@@ -11039,12 +11039,12 @@ sealedFacadeTests =
     , testCase "the hidden handoff modules and sealed folds have exact production owners" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            handoffSpecSource <- readFile (packageRoot </> "test" </> "HandoffSpec.hs")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            handoffSpecSource <- readFile' (packageRoot </> "test" </> "HandoffSpec.hs")
             relayExports <-
                 maybe
                     (assertFailure "HostBootstrap.Handoff.Relay has no explicit export list")
@@ -11255,10 +11255,10 @@ sealedFacadeTests =
                 ]
     , testCase "received packages and branch-specific relay links remain closed" $
         withHandoffPackageRoot $ \packageRoot -> do
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             receivedEdge <-
                 requiredSourceSection
                     "payload-neutral received edge"
@@ -11362,7 +11362,7 @@ sealedFacadeTests =
             SourceGuard.countHaskellIdentifier "result" recoveryLink @?= 0
     , testCase "Relay authenticates an opened four-field offer before transmission" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             offerFlow <-
                 requiredSourceSection
                     "validated offer transmission"
@@ -11442,12 +11442,12 @@ sealedFacadeTests =
                 parentAcceptance
     , testCase "the child process owner spawns one sanitized route and leaves nothing running" $
         withHandoffPackageRoot $ \packageRoot -> do
-            processSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
-            seedingSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            processSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
+            seedingSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             routeSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process.Route")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process.Route")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
             processExports <-
@@ -11540,7 +11540,7 @@ sealedFacadeTests =
             -- implementation rather than asserting the same property twice about
             -- two copies that were free to drift apart.
             childGroupSource <-
-                readFile
+                readFile'
                     ( packageRoot
                         </> "internal"
                         </> "effect"
@@ -11648,10 +11648,10 @@ sealedFacadeTests =
                 )
     , testCase "the dedicated child receiver takes its protocol descriptors before any callback runs" $
         withHandoffPackageRoot $ \packageRoot -> do
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
-            protocolSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            transactionSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            protocolSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
+            transactionSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
             isolationSource <-
@@ -11822,7 +11822,7 @@ sealedFacadeTests =
                 (significantHaskellLineCount isolationSource <= 400)
     , testCase "Receiver verifies, classifies exhaustively, accepts, and only then enters a branch" $
         withHandoffPackageRoot $ \packageRoot -> do
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             exchangeSource <-
                 requiredSourceSection
                     "ordinary verification and callback ordering"
@@ -11928,9 +11928,9 @@ sealedFacadeTests =
                 recoveryParser
     , testCase "Relay owns one root-issued scope prelude and preserves it through every keyless link" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
             brokerLink <-
                 requiredSourceSection
                     "scope-retaining BrokerLink"
@@ -11998,7 +11998,7 @@ sealedFacadeTests =
             SourceGuard.countHaskellIdentifier "RecoverySigningKernel" brokerLink @?= 0
     , testCase "Receiver verifies the leading scope capsule before any binding, challenge, or payload semantics" $
         withHandoffPackageRoot $ \packageRoot -> do
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverSignature <-
                 requiredSourceSection
                     "closed four-arm scope-first receiver signature"
@@ -12076,11 +12076,11 @@ sealedFacadeTests =
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             (protocolSource, _) <-
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
-            cabalRows <- handoffPackageRows =<< readFile (packageRoot </> "hostbootstrap-core.cabal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+            cabalRows <- handoffPackageRows =<< readFile' (packageRoot </> "hostbootstrap-core.cabal")
             let users identifier =
                     sort
                         [ sourcePath packageRoot path
@@ -12132,7 +12132,7 @@ sealedFacadeTests =
                 [relaySource, receiverSource, receiverInternalSource, protocolSource]
     , testCase "rooted signing stays live at the root, canonical through relays, and shapes both Offer branches" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             brokerLink <-
                 requiredSourceSection
                     "rooted-signing BrokerLink route"
@@ -12229,10 +12229,10 @@ sealedFacadeTests =
             SourceGuard.countHaskellIdentifier "ProjectSigningKey" relaySource @?= 0
     , testCase "Receiver joins rooted config and complete recovery packages before callbacks and refuses adapter-only descent" $
         withHandoffPackageRoot $ \packageRoot -> do
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             classification <-
                 requiredSourceSection
                     "rooted receiver classification"
@@ -12332,12 +12332,12 @@ sealedFacadeTests =
             (handoffSource, _) <- (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             (protocolSource, _) <-
                 (readFrozenSource =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Protocol")
-            recoverySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Recovery")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
-            receiverSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
+            recoverySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Recovery")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            receiverSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             receiverInternalSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
-            cabalRows <- handoffPackageRows =<< readFile (packageRoot </> "hostbootstrap-core.cabal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver.Internal")
+            cabalRows <- handoffPackageRows =<< readFile' (packageRoot </> "hostbootstrap-core.cabal")
             offerBound <-
                 requiredSourceSection
                     "sender-side Offer payload bound"
@@ -12500,8 +12500,8 @@ sealedFacadeTests =
             cabalRows @?= frozenHandoffPackageRows
     , testCase "the token is forced before one live validation/admission/signing sequence" $
         withHandoffPackageRoot $ \packageRoot -> do
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             signer <-
                 requiredSourceSection
                     "recovery signing kernel"
@@ -12568,13 +12568,13 @@ sealedFacadeTests =
     , testCase "the recursive handoff runtime installs trust and arm without any capability" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
-            handoffSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
+            handoffSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff")
             runtimeSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Runtime")
-            relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Runtime")
+            relaySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             entrySource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Command.LifecycleEntry")
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Command.LifecycleEntry")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             rootArmSource <-
                 requiredSourceSection
                     "the root arm producer"
@@ -12814,11 +12814,11 @@ sealedFacadeTests =
                 (significantHaskellLineCount runtimeSource <= 400)
     , testCase "the reverse lifecycle child is storeless and exact" $
         withHandoffPackageRoot $ \packageRoot -> do
-            childSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Command.Child")
+            childSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Command.Child")
             reverseActionSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Command.Child.Reverse")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Command.Child.Reverse")
             executorSource <-
-                (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Executor.Internal")
+                (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Executor.Internal")
             sources <- handoffImplementationSources packageRoot
             exports <-
                 maybe
@@ -13011,7 +13011,7 @@ sealedFacadeTests =
                 ( not ("runStorelessReversePreparedKernel" `Text.isInfixOf` beforePrepared)
                     && not ("runStorelessReversePreparedKernel" `Text.isInfixOf` afterPrepared)
                 )
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
             assertBool
@@ -13034,7 +13034,7 @@ sealedFacadeTests =
                 (significantHaskellLineCount reverseActionSource <= 400)
     , testCase "root cluster release checks its durable gate" $
         withHandoffPackageRoot $ \packageRoot -> do
-            source <- readFile =<< handoffModulePath packageRoot "HostBootstrap.Command"
+            source <- readFile' =<< handoffModulePath packageRoot "HostBootstrap.Command"
             failedUp <- requiredSourceSection "failed Up cleanup" "runFailedLocal gate local =" "guardedFailed effect =" source
             reverseCleanup <- requiredSourceSection "reverse cleanup" "runCluster plan gate local =" "runCoreManagedChart ::" source
             gateCheck <- requiredSourceSection "root gate check" "rootClusterGateFailure ::" "{- | Drive one already-rotated Harness" source
@@ -13062,8 +13062,8 @@ sealedFacadeTests =
                 gateCheck
     , testCase "reverse terminalization is exact, retained, and root-owned" $
         withHandoffPackageRoot $ \packageRoot -> do
-            modeSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Lifecycle.Mode")
-            entrySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Command.LifecycleEntry")
+            modeSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Lifecycle.Mode")
+            entrySource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Command.LifecycleEntry")
             terminalKernel <-
                 requiredSourceSection
                     "reverse terminal kernel"
@@ -13110,9 +13110,9 @@ sealedFacadeTests =
                 (significantHaskellLineCount terminalKernel <= 400)
     , testCase "prepared reverse process launch retains its nominal lineage" $
         withHandoffPackageRoot $ \packageRoot -> do
-            internalSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
-            routeSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process.Route")
-            processSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
+            internalSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Teardown.Internal")
+            routeSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process.Route")
+            processSource <- (readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
             inputs <-
                 requiredSourceSection
                     "prepared reverse process inputs"
@@ -13205,7 +13205,7 @@ duplexRelayTests =
                 refine (Just changed) wire @?= refusal field
     , testCase "ordinary offer documentation owns its config payload and retains the sender bound" $
         withHandoffPackageRoot $ \packageRoot -> do
-            relaySource <- readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay"
+            relaySource <- readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay"
             offerDocumentation <-
                 requiredSourceSection
                     "the ordinary offer's own documentation and argument"
@@ -15142,9 +15142,9 @@ assertNativeObservationUnavailable = do
                 "hostbootstrap/cluster-exposure/request/v1\0"
     crossed @?= Left "frame child: the frame refused the transaction: unavailable: the cluster exposure request does not contain exactly three fields"
     withHandoffPackageRoot $ \packageRoot -> do
-        transaction <- readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction"
+        transaction <- readFile' =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Transaction"
         SourceGuard.countHaskellIdentifier "CPP" transaction @?= 0
-        childGroup <- readFile (packageRoot </> "internal" </> "effect" </> "HostBootstrap" </> "Effect" </> "ChildGroup.hs")
+        childGroup <- readFile' (packageRoot </> "internal" </> "effect" </> "HostBootstrap" </> "Effect" </> "ChildGroup.hs")
         assertBool "native job operations stay within the platform owner" ("#if defined(mingw32_HOST_OS)" `isInfixOf` childGroup)
         assertBool "the transaction delegates its acquired group" (SourceGuard.countHaskellIdentifier "withChildGroupProcess" transaction > 0)
 
@@ -16492,12 +16492,12 @@ withHandoffPackageRoot use =
 
 handoffModulePath :: FilePath -> String -> IO FilePath
 handoffModulePath packageRoot name = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     SourceGuard.libraryModulePath packageRoot description name
 
 handoffImplementationSources :: FilePath -> IO [(FilePath, String)]
 handoffImplementationSources packageRoot = do
-    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
     sources <- SourceGuard.mainImplementationSources packageRoot description
     pure [(path, source) | (_, path, source) <- sources]
 

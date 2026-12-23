@@ -67,6 +67,7 @@ import HostBootstrap.Ownership.Windows (
 import qualified SourceGuard
 import System.Directory (createFileLink, doesFileExist, doesPathExist, getCurrentDirectory)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import Test.Tasty (TestName, TestTree, testGroup)
@@ -377,7 +378,7 @@ encodingTests =
         withCoreSourceRoot $ \sourceRoot ->
             traverse_
                 ( \row -> do
-                    source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> row)
+                    source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> row)
                     SourceGuard.countHaskellIdentifier "mkObjectIdentity" source @?= 0
                     assertBool
                         (row <> " reaches the one kernel-identity producer")
@@ -413,7 +414,7 @@ shapeTests =
         -- no-follow source shape on every gate host; junction/link cases above
         -- additionally exercise the native row directly.
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Windows.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Windows.hs")
             traverse_
                 ( \shape ->
                     assertBool
@@ -445,7 +446,7 @@ shapeTests =
             SourceGuard.countHaskellIdentifier "openObject" (unwords creationTokens) @?= 1
     , testCase "the selector row names and CPP arms stay closed" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Row.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Row.hs")
             SourceGuard.countHaskellIdentifier "posixOwnershipRow" source @?= 2
             SourceGuard.countHaskellIdentifier "windowsOwnershipRow" source @?= 2
             assertBool "the selector has no third CPP arm" (not (isInfixOf "#elif" source))
@@ -462,7 +463,7 @@ shapeTests =
             rowNames @?= ["ownershipRowForHost", "posixOwnershipRow", "windowsOwnershipRow"]
     , testCase "identity admits the opened handle filesystem before encoding FILE_ID_INFO" $
         withCoreSourceRoot $ \sourceRoot -> do
-            source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Windows.hs")
+            source <- readFile' (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Windows.hs")
             tokens <- expectRight (SourceGuard.haskellDefinitionTokens "identityOf" source)
             traverse_
                 (\name -> length (filter (== name) tokens) @?= 1)

@@ -16,6 +16,7 @@ import SourceGuard (haskellImports)
 import qualified SourceGuard
 import System.Directory (canonicalizePath, createDirectory, getCurrentDirectory)
 import System.FilePath ((</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -101,12 +102,12 @@ tests =
             let packageRoot = root </> "core" </> "hostbootstrap-core"
             description <- SourceGuard.readPackageDescription
             contextPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lift.Context"
-            contextSource <- readFile contextPath
+            contextSource <- readFile' contextPath
             hostBootstrapImports contextSource
                 @?= [ "HostBootstrap.Config.Vocab"
                     , "HostBootstrap.ProjectRoot"
                     ]
-            cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            cabalSource <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             publicModules <-
                 either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             assertBool

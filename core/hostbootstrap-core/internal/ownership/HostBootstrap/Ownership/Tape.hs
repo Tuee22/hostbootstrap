@@ -42,6 +42,8 @@ module HostBootstrap.Ownership.Tape (
     readVersionedRecordUnder,
     readRawRecordUnder,
     publishAbsentRawRecord,
+    replaceRawRecordAtVersion,
+    forgetRawRecordAtVersion,
 
     -- * Carrying clause results into a domain's own sum
     OwnershipCarrier (..),
@@ -280,6 +282,31 @@ publishAbsentRawRecord (RecordTape session _subject) key bytes =
     fmap
         (either (Left . fromStoreFault) (const (Right ())))
         (compareAndSwapProtectedRecord session key ExpectAbsent bytes)
+
+-- | Replace ordinary metadata at the version the owner has just validated.
+replaceRawRecordAtVersion ::
+    (OwnershipCarrier fault) =>
+    RecordTape session ->
+    RecordKey ->
+    RecordVersion ->
+    ByteString ->
+    IO (Either fault ())
+replaceRawRecordAtVersion (RecordTape session _subject) key version bytes =
+    fmap
+        (either (Left . fromStoreFault) (const (Right ())))
+        (compareAndSwapProtectedRecord session key (ExpectVersion version) bytes)
+
+-- | Delete ordinary metadata at the version the owner has just validated.
+forgetRawRecordAtVersion ::
+    (OwnershipCarrier fault) =>
+    RecordTape session ->
+    RecordKey ->
+    RecordVersion ->
+    IO (Either fault ())
+forgetRawRecordAtVersion (RecordTape session _subject) key version =
+    fmap
+        (either (Left . fromStoreFault) (const (Right ())))
+        (compareAndDeleteProtectedRecord session key (ExpectVersion version))
 
 {- | Read the record under this key back, decoded, in the owner's own error sum.
 

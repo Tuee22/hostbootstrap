@@ -164,7 +164,7 @@ import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitSuccess, exitWith)
 import System.FilePath (takeDirectory, takeExtension, (</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.IO (hFlush, hGetLine, hPutStrLn, stderr, stdout)
+import System.IO (hFlush, hGetLine, hPutStrLn, readFile', stderr, stdout)
 import System.Process (CreateProcess (std_err, std_out), StdStream (CreatePipe), cleanupProcess, createProcess, getProcessExitCode, proc, readProcessWithExitCode, spawnProcess, terminateProcess, waitForProcess)
 import GHC.IO.Exception (IOErrorType (UnsupportedOperation))
 import GHC.IO.Handle.Lock (FileLockingNotSupported (FileLockingNotSupported))
@@ -381,7 +381,7 @@ sealedExportSurfaceCases :: [TestTree]
 sealedExportSurfaceCases =
     [ testCase "every exposed sealed importer and local sealed surface has one exact export pin" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            packageDescription <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            packageDescription <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             sources <- SourceGuard.readLibrarySources packageRoot packageDescription
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules packageDescription)
             sort exposed @?= sort (map fst pinnedExportLists <>
@@ -656,7 +656,7 @@ authorityErrorConstructionCases :: [TestTree]
 authorityErrorConstructionCases =
     [ testCase "every declared AuthorityError has a production construction witness" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             sources <- SourceGuard.readLibrarySources packageRoot description
             check [(name, source) | (name, _, source) <- sources] @?= Right []
     , testCase "named RHS construction may live in another library module" $
@@ -1573,7 +1573,7 @@ exactProjectUpAuthorityCases =
                     assertBool (moduleName <> " exposes " <> name) (name `notElem` exports)
     , testCase "reverse-root reservation replay is closed, root-only, and version-stable" $ do
         source <- SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+            description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
             SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Authority.Kernel" >>= TextIO.readFile
         let normalized = Text.unwords (Text.words source)
             require fragment =
@@ -2466,7 +2466,7 @@ authorityCases =
                         outcome @?= Right ()
            , testCase "authority representations have one private home and a narrow test-only seam" $
                 SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                     let requiredStanza name = maybe (assertFailure ("missing stanza: " <> name)) pure
                             (SourceGuard.namedStanza name description)
                         modules = ["HostBootstrap.Authority.Kernel", "HostBootstrap.Authority.Testing", "HostBootstrap.ProjectScope"]
@@ -2493,14 +2493,14 @@ authorityCases =
                             path <- SourceGuard.libraryModulePath packageRoot description name
                             SourceGuard.repoRelativePath packageRoot path @?= expectedPath
                     seamPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Authority.Testing"
-                    seam <- readFile seamPath
+                    seam <- readFile' seamPath
                     SourceGuard.moduleExportTokens "HostBootstrap.Authority.Testing" seam
                         @?= Just authorityFixtureTokens
                     SourceGuard.moduleImportTokens "HostBootstrap.Authority.Kernel" seam
                         @?= Just authorityFixtureTokens
            , testCase "only the verified facade calls the installed-identity kernel outside its exact private fixture reexport" $
                 SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                     sources <- SourceGuard.readLibrarySources packageRoot description
                     let sites =
                             [ (name, SourceGuard.repoRelativePath packageRoot path, count)
@@ -2541,7 +2541,7 @@ authorityCases =
                         ["reserveCommandInvocationKernel", "session", "project", "reservation"] bridge @?= 1
            , testCase "only allocated-generation recovery sites call the broker-epoch reifier" $
                 SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                    description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                    description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                     sources <- SourceGuard.readLibrarySources packageRoot description
                     let reifier = "withReifiedAllocatedBrokerEpochKernel"
                         sites =
@@ -2599,7 +2599,7 @@ authorityCases =
                         , ("HostBootstrap.ProjectPlan.Snapshot", "src/HostBootstrap/ProjectPlan/Snapshot.hs")
                         , ("HostBootstrap.Teardown.Internal", "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs")
                         ]
-                description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+                description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
                 kernelPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Authority.Kernel"
                 sources <- SourceGuard.readLibrarySources packageRoot description
                 let importers =
@@ -2614,10 +2614,10 @@ authorityCases =
                         ]
                 sort importers @?= expected
                 sort childReservationCallers @?= []
-                closureKernel <- readFile kernelPath
+                closureKernel <- readFile' kernelPath
                 closurePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Closure"
                 SourceGuard.repoRelativePath packageRoot closurePath @?= "internal/handoff-implementation/HostBootstrap/Lifecycle/Closure.hs"
-                closure <- readFile closurePath
+                closure <- readFile' closurePath
                 mapM_
                     ( \name -> do
                         SourceGuard.countHaskellIdentifier name ("value = " <> name) @?= 1
@@ -2677,9 +2677,9 @@ authorityCases =
                     not ("installedProjectForKernel" `Text.isInfixOf` kernel)
                 let qualityRoot = root </> "quality"
                     digestModule = "HostBootstrap.Quality.Digest"
-                qualityDescription <- readFile (qualityRoot </> "hostbootstrap-quality.cabal")
+                qualityDescription <- readFile' (qualityRoot </> "hostbootstrap-quality.cabal")
                 digestPath <- SourceGuard.libraryModulePath qualityRoot qualityDescription digestModule
-                digestSource <- readFile digestPath
+                digestSource <- readFile' digestPath
                 let packageSources = [(name, SourceGuard.repoRelativePath packageRoot path, body) | (name, path, body) <- sources]
                     sharedSource = (digestModule, SourceGuard.repoRelativePath root digestPath, digestSource)
                 dependencies <- either assertFailure pure $
@@ -2981,7 +2981,7 @@ durableFieldCodecCase = testCase "durable field codecs preserve exact UTF-8 with
     -- Writer evidence names its actual UTF-8 primitive, not an unexercised
     -- public Unicode writer. Decoder behavior also has public recovery cases.
     SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-        description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+        description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
         path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Mode"
         bytes <- ByteString.readFile path
         source <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' bytes)
@@ -3122,7 +3122,7 @@ canonicalSnapshotBoundaryCase = testCase "the library has one canonical snapshot
     -- A removed definition is held across every library unit, rather than by
     -- importing a name that no longer exists as a constructor-boundary fixture.
     SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-        description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
+        description <- readFile' (packageRoot </> "hostbootstrap-core.cabal")
         sources <- SourceGuard.readLibrarySources packageRoot description
         forM_ sources $ \(name, _, source) -> do
             definitions <- expectRight (SourceGuard.haskellDefinitionNames source)
@@ -7555,7 +7555,7 @@ probeProfile executable storeRoot profile =
         case code of
             ExitSuccess -> pure ProfileAcquired
             ExitFailure 3 -> do
-                reason <- readFile reasonPath
+                reason <- readFile' reasonPath
                 pure $ case Text.splitOn "\t" (Text.pack reason) of
                     (held : _) -> ProfileRefusedBy held
                     [] -> ProfileProbeFailed reason
@@ -7566,7 +7566,7 @@ probeProfile executable storeRoot profile =
 readReasonIfPresent :: FilePath -> IO String
 readReasonIfPresent path = do
     present <- doesFileExist path
-    if present then readFile path else pure ""
+    if present then readFile' path else pure ""
 
 protectedRecordNameCases :: [TestTree]
 protectedRecordNameCases =
@@ -7666,12 +7666,12 @@ protectedDurabilityCases =
                 description <- SourceGuard.readPackageDescription
                 path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Protected"
                 SourceGuard.repoRelativePath packageRoot path @?= "internal/ownership/HostBootstrap/Protected.hs"
-                readFile path
+                readFile' path
         publication <- SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
             path <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Protected.Publication"
             SourceGuard.repoRelativePath packageRoot path @?= "internal/ownership/HostBootstrap/Protected/Publication.hs"
-            readFile path
+            readFile' path
         assertBool "the store must import the canonical publication primitives"
             (SourceGuard.importsModule "HostBootstrap.Protected.Publication" source)
         let publisher =

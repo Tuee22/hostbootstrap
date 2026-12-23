@@ -8,6 +8,7 @@ import HostBootstrap.Substrate
 import System.Directory (getCurrentDirectory)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
+import System.IO (readFile')
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Text.Read (readMaybe)
@@ -146,7 +147,7 @@ seamCases =
         root <-
             findRepoRoot cwd
                 >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
-        bootstrapper <- readFile (root </> "hostbootstrap" </> "substrate.py")
+        bootstrapper <- readFile' (root </> "hostbootstrap" </> "substrate.py")
         assertBool "the Python definitions disagree with the receiving vocabulary" (seamDefinitionsAgree bootstrapper)
     , testCase "comments and docstrings cannot satisfy the seam agreement" $ do
         let definitions = unlines [name ++ " = " ++ show value | (name, value) <- seamDefinitions]
